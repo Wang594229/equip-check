@@ -1155,8 +1155,7 @@ const MiniXlsx = (() => {
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
-  ${overrideTypes.join('
-  ')}
+  ${overrideTypes.join('\n  ')}
 </Types>`;
 
     const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -1167,15 +1166,13 @@ const MiniXlsx = (() => {
     const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
-    ${workbookSheetsXml.join('
-    ')}
+    ${workbookSheetsXml.join('\n    ')}
   </sheets>
 </workbook>`;
 
     const wbRelsFullXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  ${workbookRelsXml.join('
-  ')}
+  ${workbookRelsXml.join('\n  ')}
 </Relationships>`;
 
     const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
