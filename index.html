@@ -177,7 +177,7 @@
       flex: 1;
     }
 
-    /* 視覺隱藏但維持 iOS 可直接點擊觸發的檔案輸入框（不可用 display:none，否則 iOS PWA 會攔截） */
+    /* 視覺隱藏但維持 iOS 可直接點擊觸發的檔案輸入框 */
     .sr-file-input {
       position: fixed;
       left: -9999px;
@@ -647,16 +647,6 @@
       padding: 12px 14px;
       font-size: 14px;
       color: var(--primary);
-      margin-bottom: 16px;
-    }
-
-    .warn-banner {
-      background: #FFFBEB;
-      border: 1px solid #FDE68A;
-      border-radius: var(--radius);
-      padding: 12px 14px;
-      font-size: 13px;
-      color: #92400E;
       margin-bottom: 16px;
     }
 
@@ -1453,14 +1443,12 @@ const App = (() => {
         }, 2500);
       }
 
-      // 檢查是否有草稿：無草稿時直接使用原生 <label for="cameraInput">，確保 iOS 加入主畫面後 100% 可開啟相機
       const draft = await DB.getById('drafts', checklist.id);
       if (draft) {
         bottomInner.innerHTML = `
           <button type="button" class="btn btn-primary" onclick="App.openDraftPrompt()">📷 新增設備（有未完成草稿）</button>
         `;
       } else {
-        // 先清空 input 確保連續拍攝同一場景也能觸發 onchange
         const camInp = document.getElementById('cameraInput');
         if (camInp) camInp.value = '';
         bottomInner.innerHTML = `
@@ -1490,7 +1478,6 @@ const App = (() => {
         }
       }
 
-      // 使用原生 <label for="cameraInput"> 與 <label for="galleryInput">，確保 iOS PWA 重拍與選相簿 100% 有效
       mainEl.innerHTML = `
         <div class="form-photo-box">
           ${photoPreviewHtml}
@@ -1618,14 +1605,14 @@ const App = (() => {
       drafts.forEach(d => { if (d.imageId) referencedIds.add(d.imageId); });
 
       let totalMediaBytes = 0;
-      let orphanCount = 0;
-      let orphanBytes = 0;
+      let unusedImageCount = 0;
+      let unusedImageBytes = 0;
       for (const img of images) {
         const sz = img.sizeBytes || 0;
         totalMediaBytes += sz;
         if (!referencedIds.has(img.id)) {
-          orphanCount++;
-          orphanBytes += sz;
+          unusedImageCount++;
+          unusedImageBytes += sz;
         }
       }
 
@@ -1637,9 +1624,9 @@ const App = (() => {
         <div class="stat-box">
           <div class="stat-row"><span>資料規模</span><span>${folders.length} 資料夾 / ${checklists.length} 清單 / ${equipments.length} 設備</span></div>
           <div class="stat-row"><span>照片佔用總空間</span><span>${formatBytes(totalMediaBytes)}（共 ${images.length} 張）</span></div>
-          <div class="stat-row"><span>未使用的孤兒圖片</span><span style="color:${orphanCount > 0 ? 'var(--danger)' : 'inherit'}">${orphanCount} 張（${formatBytes(orphanBytes)}）</span></div>
+          <div class="stat-row"><span>未使用的圖片</span><span style="color:${unusedImageCount > 0 ? 'var(--danger)' : 'inherit'}">${unusedImageCount} 張（${formatBytes(unusedImageBytes)}）</span></div>
         </div>
-        <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:24px;" onclick="App.cleanupOrphanImages()">🧹 一鍵清理未使用的孤兒圖片</button>
+        <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:24px;" onclick="App.cleanupUnusedImages()">🧹 一鍵清理未使用的圖片</button>
 
         <div class="sheet-title" style="font-size:16px;">全機備份與還原</div>
         <div class="stat-box">
@@ -1889,7 +1876,7 @@ const App = (() => {
   }
 
   // ==========================================================================
-  // 草稿詢問與直接原生相機觸發（針對 iOS Standalone PWA 最佳化）
+  // 草稿詢問與直接原生相機觸發
   // ==========================================================================
   async function openDraftPrompt() {
     const draft = await DB.getById('drafts', state.checklistId);
@@ -2228,21 +2215,27 @@ const App = (() => {
   }
 
   // ==========================================================================
-  // 雙模式離線分享（Line 友善標準 .zip 接力包 + 免 JS 純視覺展開 HTML 報告）
+  // 5. 三模式離線匯出分享：
+  //    (1) 同事接力 .zip（含照片與完整資料，可匯入接續編輯）
+  //    (2) Excel 表格 .xlsx（不含圖片，適合電腦彙整統計）
+  //    (3) 獨立 HTML 網頁報告（Line 預覽友善，免安裝直接看圖）
   // ==========================================================================
   async function openShareSheet(checklistId) {
     const cl = await DB.getById('checklists', checklistId);
     const eqs = await DB.getByIndex('equipments', 'checklistId', checklistId);
     openModal(`
-      <div class="sheet-title">分享「${escapeHtml(cl.name)}」（共 ${eqs.length} 筆）</div>
+      <div class="sheet-title">匯出與分享「${escapeHtml(cl.name)}」（共 ${eqs.length} 筆）</div>
       <div style="font-size:14px;color:var(--text-sub);margin-bottom:14px;">
-        請依據接收對象選擇最適合傳送至 Line 的格式：
+        請依據用途選擇匯出格式：
       </div>
       <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportEquiplist('${cl.id}')">
-        📦 傳給同事接力編輯（標準 .zip 完整包）
+        📦 匯出整個清單（.zip 含照片接力包）
+      </button>
+      <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistExcel('${cl.id}')">
+        📊 匯出 Excel 表格（.xlsx 不含圖片）
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportStandaloneHtmlReport('${cl.id}')">
-        📄 傳給主管直接看圖（Line 預覽友善報告）
+        📄 匯出網頁看圖報告（.html 免安裝檢視）
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;" onclick="App.closeModal()">取消</button>
     `);
@@ -2271,12 +2264,13 @@ const App = (() => {
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 5000);
-    showToast(`已儲存至「下載項目」：${filename}，可開啟「檔案」App 傳送至 Line`);
+    showToast(`已產生檔案：${filename}`);
   }
 
+  // 模式 1：匯出整個清單（標準 .zip 含照片與 JSON）
   async function exportEquiplist(checklistId) {
     closeModal();
-    setLoading(true, '正在打包離線接力 ZIP 檔案...');
+    setLoading(true, '正在打包整個清單與照片...');
     try {
       const cl = await DB.getById('checklists', checklistId);
       const eqs = await DB.getByIndex('equipments', 'checklistId', checklistId);
@@ -2332,17 +2326,183 @@ const App = (() => {
       const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
       const safeName = cl.name.replace(/[\/:*?"<>|]/g, '_');
       setLoading(false);
-      // 改用標準 .zip 副檔名，確保 iOS/Android 與 Line 聊天室 100% 允許接收與儲存
-      triggerDownloadOrShare(zipBlob, `${safeName}_巡檢接力_${dateStr}.zip`, cl.name);
+      triggerDownloadOrShare(zipBlob, `${safeName}_完整清單_${dateStr}.zip`, cl.name);
     } catch (err) {
       setLoading(false);
       showToast('打包失敗，請確認手機儲存空間是否充足', true);
     }
   }
 
+  // 模式 2：純原生零依賴產生標準 Excel (.xlsx) 檔案（不含圖片，適合 Excel / Numbers 直接開啟）
+  function buildXlsxBlob(sheetName, rows) {
+    const encoder = new TextEncoder();
+    const xmlEsc = (v) => String(v == null ? '' : v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+    const safeSheet = xmlEsc(sheetName.slice(0, 30) || '設備清單');
+
+    // 建立 SharedStrings 與 Sheet XML
+    const sharedStrings = [];
+    const ssMap = new Map();
+    function getSsIndex(str) {
+      const s = String(str == null ? '' : str);
+      if (ssMap.has(s)) return ssMap.get(s);
+      const idx = sharedStrings.length;
+      sharedStrings.push(s);
+      ssMap.set(s, idx);
+      return idx;
+    }
+
+    const colLetters = (idx) => {
+      let s = '';
+      let n = idx + 1;
+      while (n > 0) {
+        const rem = (n - 1) % 26;
+        s = String.fromCharCode(65 + rem) + s;
+        n = Math.floor((n - 1) / 26);
+      }
+      return s;
+    };
+
+    let sheetRowsXml = '';
+    rows.forEach((row, rIdx) => {
+      const rNum = rIdx + 1;
+      const styleAttr = rIdx === 0 ? ' s="1"' : '';
+      let cellsXml = '';
+      row.forEach((val, cIdx) => {
+        const cellRef = `${colLetters(cIdx)}${rNum}`;
+        const ssIdx = getSsIndex(val);
+        cellsXml += `<c r="${cellRef}" t="s"${styleAttr}><v>${ssIdx}</v></c>`;
+      });
+      sheetRowsXml += `<row r="${rNum}">${cellsXml}</row>`;
+    });
+
+    const ssItemsXml = sharedStrings.map(s => `<si><t xml:space="preserve">${xmlEsc(s)}</t></si>`).join('');
+
+    const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
+</Types>`;
+
+    const relsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+
+    const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="${safeSheet}" sheetId="1" r:id="rId1"/>
+  </sheets>
+</workbook>`;
+
+    const workbookRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>
+</Relationships>`;
+
+    const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+  </fonts>
+  <fills count="3">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF1B365D"/></patternFill></fill>
+  </fills>
+  <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
+  </cellXfs>
+</styleSheet>`;
+
+    const sharedStringsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${sharedStrings.length}" uniqueCount="${sharedStrings.length}">
+  ${ssItemsXml}
+</sst>`;
+
+    const sheet1Xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <cols>
+    <col min="1" max="1" width="16" customWidth="1"/>
+    <col min="2" max="2" width="26" customWidth="1"/>
+    <col min="3" max="3" width="22" customWidth="1"/>
+    <col min="4" max="4" width="24" customWidth="1"/>
+    <col min="5" max="5" width="36" customWidth="1"/>
+    <col min="6" max="6" width="20" customWidth="1"/>
+  </cols>
+  <sheetData>${sheetRowsXml}</sheetData>
+</worksheet>`;
+
+    const zipEntries = [
+      { name: '[Content_Types].xml', data: encoder.encode(contentTypesXml) },
+      { name: '_rels/.rels', data: encoder.encode(relsXml) },
+      { name: 'xl/workbook.xml', data: encoder.encode(workbookXml) },
+      { name: 'xl/_rels/workbook.xml.rels', data: encoder.encode(workbookRelsXml) },
+      { name: 'xl/styles.xml', data: encoder.encode(stylesXml) },
+      { name: 'xl/sharedStrings.xml', data: encoder.encode(sharedStringsXml) },
+      { name: 'xl/worksheets/sheet1.xml', data: encoder.encode(sheet1Xml) }
+    ];
+
+    const rawZip = MiniZip.createZip(zipEntries);
+    return new Blob([rawZip], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+  }
+
+  async function exportChecklistExcel(checklistId) {
+    closeModal();
+    setLoading(true, '正在產生 Excel 表格（不含圖片）...');
+    try {
+      const cl = await DB.getById('checklists', checklistId);
+      const eqs = await DB.getByIndex('equipments', 'checklistId', checklistId);
+      // 依編號順序排列方便閱讀
+      eqs.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
+
+      const rows = [
+        ['設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間']
+      ];
+
+      for (const eq of eqs) {
+        rows.push([
+          eq.code || '',
+          eq.name || '',
+          eq.location || '',
+          eq.materials || '',
+          eq.note || '',
+          formatDate(eq.createdAt)
+        ]);
+      }
+
+      const xlsxBlob = buildXlsxBlob(cl.name, rows);
+      const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const safeName = cl.name.replace(/[\/:*?"<>|]/g, '_');
+      setLoading(false);
+      triggerDownloadOrShare(xlsxBlob, `${safeName}_${dateStr}.xlsx`, `${cl.name} Excel 清單`);
+    } catch (err) {
+      setLoading(false);
+      showToast('產生 Excel 檔案失敗，請稍後再試', true);
+    }
+  }
+
+  // 模式 3：獨立 HTML 網頁報告（Line 預覽友善）
   async function exportStandaloneHtmlReport(checklistId) {
     closeModal();
-    setLoading(true, '正在生成 Line 預覽友善報告...');
+    setLoading(true, '正在生成網頁看圖報告...');
     try {
       const cl = await DB.getById('checklists', checklistId);
       const eqs = await DB.getByIndex('equipments', 'checklistId', checklistId);
@@ -2356,7 +2516,6 @@ const App = (() => {
           const blobToUse = imgRec ? (imgRec.reportBlob || imgRec.photoBlob) : null;
           if (blobToUse) {
             const dataUrl = await ImageProcessor.blobToDataURL(blobToUse);
-            // 使用原生 <details> 展開大圖，完全不依賴 JavaScript，就算在 Line 內建預覽器也能點擊展開大圖！
             imgBlock = `
               <details class="img-details">
                 <summary>
@@ -2608,7 +2767,8 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     }
   }
 
-  async function cleanupOrphanImages() {
+  // 清理未使用的圖片
+  async function cleanupUnusedImages() {
     setLoading(true, '正在掃描並清理未使用的圖片...');
     try {
       const equipments = await DB.getAll('equipments');
@@ -2633,7 +2793,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       if (deletedCount === 0) {
         showToast('目前空間很乾淨，沒有未引用的圖片');
       } else {
-        showToast(`已清理 ${deletedCount} 張孤兒圖片，釋放 ${formatBytes(freedBytes)}`);
+        showToast(`已清理 ${deletedCount} 張未使用的圖片，釋放 ${formatBytes(freedBytes)}`);
         render();
       }
     } catch (_) {
@@ -2817,11 +2977,12 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     closeLightbox,
     openShareSheet,
     exportEquiplist,
+    exportChecklistExcel,
     exportStandaloneHtmlReport,
     openImportGuide,
     onImportFileSelected,
     executeImport,
-    cleanupOrphanImages,
+    cleanupUnusedImages,
     exportFullBackup,
     onRestoreFileSelected,
     executeRestore
