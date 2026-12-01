@@ -37,7 +37,6 @@
       overflow-x: hidden;
     }
 
-    /* 頂部導覽列 */
     header {
       position: fixed;
       top: 0;
@@ -177,7 +176,6 @@
       flex: 1;
     }
 
-    /* 視覺隱藏但維持 iOS 可直接點擊觸發的檔案輸入框 */
     .sr-file-input {
       position: fixed;
       left: -9999px;
@@ -690,8 +688,7 @@
   <!-- 隱藏但 iOS PWA 可直接透過 <label for="..."> 觸發的相機與檔案輸入框 -->
   <input type="file" id="cameraInput" class="sr-file-input" accept="image/*" capture="environment" onchange="App.onCameraCaptured(event)" />
   <input type="file" id="galleryInput" class="sr-file-input" accept="image/*" onchange="App.onCameraCaptured(event)" />
-  <input type="file" id="importListInput" class="sr-file-input" accept=".zip,.equiplist,application/zip,application/octet-stream" onchange="App.onImportFileSelected(event)" />
-  <input type="file" id="restoreBackupInput" class="sr-file-input" accept=".zip,application/zip" onchange="App.onRestoreFileSelected(event)" />
+  <input type="file" id="importArchiveInput" class="sr-file-input" accept=".zip,.equiplist,application/zip,application/octet-stream" onchange="App.onImportArchiveSelected(event)" />
 
   <!-- 主畫面容器 -->
   <main id="mainContainer">
@@ -877,7 +874,7 @@ const DB = (() => {
 
 /**
  * ============================================================================
- * 2. 純原生零依賴 ZIP 打包與解析器 (Store 模式)
+ * 2. 純原生零依賴 ZIP 打包與解析器 (Store 模式，支持無重壓打包與標準 ZIP 解壓)
  * ============================================================================
  */
 const MiniZip = (() => {
@@ -979,7 +976,7 @@ const MiniZip = (() => {
     return new Blob([out], { type: 'application/zip' });
   }
 
-  function parseZip(arrayBuffer) {
+  async function parseZip(arrayBuffer) {
     const view = new DataView(arrayBuffer);
     const bytes = new Uint8Array(arrayBuffer);
     const decoder = new TextDecoder('utf-8');
@@ -1000,7 +997,6 @@ const MiniZip = (() => {
     for (let i = 0; i < totalEntries; i++) {
       if (view.getUint32(cdOffset, true) !== 0x02014b50) throw new Error('CORRUPT_CD');
       const compression = view.getUint16(cdOffset + 10, true);
-      if (compression !== 0) throw new Error('UNSUPPORTED_COMPRESSION');
       const compSize = view.getUint32(cdOffset + 20, true);
       const nameLen = view.getUint16(cdOffset + 28, true);
       const extraLen = view.getUint16(cdOffset + 30, true);
@@ -1011,9 +1007,21 @@ const MiniZip = (() => {
       const localNameLen = view.getUint16(localHeaderOffset + 26, true);
       const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
       const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
-      const fileData = bytes.slice(dataStart, dataStart + compSize);
+      const rawSlice = bytes.slice(dataStart, dataStart + compSize);
 
-      result[fileName] = fileData;
+      if (compression === 0) {
+        result[fileName] = rawSlice;
+      } else if (compression === 8 && typeof DecompressionStream !== 'undefined') {
+        const ds = new DecompressionStream('deflate-raw');
+        const writer = ds.writable.getWriter();
+        writer.write(rawSlice);
+        writer.close();
+        const outBuf = await new Response(ds.readable).arrayBuffer();
+        result[fileName] = new Uint8Array(outBuf);
+      } else {
+        throw new Error('UNSUPPORTED_COMPRESSION');
+      }
+
       cdOffset += 46 + nameLen + extraLen + commentLen;
     }
     return result;
@@ -1024,7 +1032,198 @@ const MiniZip = (() => {
 
 /**
  * ============================================================================
- * 3. 圖片背景壓縮處理 (長邊 <= 1600px, < 300KB 原圖 + 300x300 置中縮圖)
+ * 3. 純原生零依賴 Excel (.xlsx) 活頁簿產生器（支援單一工作表與多工作表）
+ * ============================================================================
+ */
+const MiniXlsx = (() => {
+  function xmlEsc(v) {
+    return String(v == null ? '' : v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function colLetters(idx) {
+    let s = '';
+    let n = idx + 1;
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      s = String.fromCharCode(65 + rem) + s;
+      n = Math.floor((n - 1) / 26);
+    }
+    return s;
+  }
+
+  function sanitizeSheetName(raw, usedNames) {
+    let base = String(raw || '工作表')
+      .replace(/[\/?*\[\]:]/g, '_')
+      .trim()
+      .slice(0, 28) || '工作表';
+    let candidate = base;
+    let counter = 2;
+    while (usedNames.has(candidate)) {
+      candidate = `${base.slice(0, 25)}_${counter}`;
+      counter++;
+    }
+    usedNames.add(candidate);
+    return candidate;
+  }
+
+  // sheets: Array<{ name: string, rows: Array<Array<string>> }>
+  function createWorkbookBlob(sheets) {
+    const encoder = new TextEncoder();
+    const sharedStrings = [];
+    const ssMap = new Map();
+
+    function getSsIndex(str) {
+      const s = String(str == null ? '' : str);
+      if (ssMap.has(s)) return ssMap.get(s);
+      const idx = sharedStrings.length;
+      sharedStrings.push(s);
+      ssMap.set(s, idx);
+      return idx;
+    }
+
+    const usedSheetNames = new Set();
+    const normalizedSheets = (sheets.length > 0 ? sheets : [{ name: '空白清單', rows: [['無資料']] }]).map((sh, i) => ({
+      id: i + 1,
+      name: sanitizeSheetName(sh.name, usedSheetNames),
+      rows: sh.rows
+    }));
+
+    const zipEntries = [];
+    const overrideTypes = [
+      `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>`,
+      `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>`,
+      `<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>`
+    ];
+    const workbookSheetsXml = [];
+    const workbookRelsXml = [];
+
+    for (const sh of normalizedSheets) {
+      let sheetRowsXml = '';
+      sh.rows.forEach((row, rIdx) => {
+        const rNum = rIdx + 1;
+        const styleAttr = rIdx === 0 ? ' s="1"' : '';
+        let cellsXml = '';
+        row.forEach((val, cIdx) => {
+          const cellRef = `${colLetters(cIdx)}${rNum}`;
+          const ssIdx = getSsIndex(val);
+          cellsXml += `<c r="${cellRef}" t="s"${styleAttr}><v>${ssIdx}</v></c>`;
+        });
+        sheetRowsXml += `<row r="${rNum}">${cellsXml}</row>`;
+      });
+
+      const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <cols>
+    <col min="1" max="1" width="16" customWidth="1"/>
+    <col min="2" max="2" width="24" customWidth="1"/>
+    <col min="3" max="3" width="22" customWidth="1"/>
+    <col min="4" max="4" width="24" customWidth="1"/>
+    <col min="5" max="5" width="36" customWidth="1"/>
+    <col min="6" max="6" width="20" customWidth="1"/>
+  </cols>
+  <sheetData>${sheetRowsXml}</sheetData>
+</worksheet>`;
+
+      zipEntries.push({
+        name: `xl/worksheets/sheet${sh.id}.xml`,
+        data: encoder.encode(sheetXml)
+      });
+
+      overrideTypes.push(
+        `<Override PartName="/xl/worksheets/sheet${sh.id}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+      );
+      workbookSheetsXml.push(
+        `<sheet name="${xmlEsc(sh.name)}" sheetId="${sh.id}" r:id="rId${sh.id}"/>`
+      );
+      workbookRelsXml.push(
+        `<Relationship Id="rId${sh.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${sh.id}.xml"/>`
+      );
+    }
+
+    const stylesRelId = normalizedSheets.length + 1;
+    const ssRelId = normalizedSheets.length + 2;
+    workbookRelsXml.push(
+      `<Relationship Id="rId${stylesRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`,
+      `<Relationship Id="rId${ssRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>`
+    );
+
+    const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  ${overrideTypes.join('
+  ')}
+</Types>`;
+
+    const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+
+    const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    ${workbookSheetsXml.join('
+    ')}
+  </sheets>
+</workbook>`;
+
+    const wbRelsFullXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  ${workbookRelsXml.join('
+  ')}
+</Relationships>`;
+
+    const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+  </fonts>
+  <fills count="3">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF1B365D"/></patternFill></fill>
+  </fills>
+  <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
+  </cellXfs>
+</styleSheet>`;
+
+    const ssItemsXml = sharedStrings.map(s => `<si><t xml:space="preserve">${xmlEsc(s)}</t></si>`).join('');
+    const sharedStringsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${sharedStrings.length}" uniqueCount="${sharedStrings.length}">
+  ${ssItemsXml}
+</sst>`;
+
+    zipEntries.push(
+      { name: '[Content_Types].xml', data: encoder.encode(contentTypesXml) },
+      { name: '_rels/.rels', data: encoder.encode(rootRelsXml) },
+      { name: 'xl/workbook.xml', data: encoder.encode(workbookXml) },
+      { name: 'xl/_rels/workbook.xml.rels', data: encoder.encode(wbRelsFullXml) },
+      { name: 'xl/styles.xml', data: encoder.encode(stylesXml) },
+      { name: 'xl/sharedStrings.xml', data: encoder.encode(sharedStringsXml) }
+    );
+
+    const rawZip = MiniZip.createZip(zipEntries);
+    return new Blob([rawZip], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+  }
+
+  return { createWorkbookBlob };
+})();
+
+/**
+ * ============================================================================
+ * 4. 圖片背景壓縮處理 (長邊 <= 1600px, < 300KB 原圖 + 300x300 置中縮圖)
  * ============================================================================
  */
 const ImageProcessor = (() => {
@@ -1127,7 +1326,7 @@ const ImageProcessor = (() => {
 
 /**
  * ============================================================================
- * 4. 核心應用程式邏輯
+ * 5. 核心應用程式邏輯
  * ============================================================================
  */
 const App = (() => {
@@ -1168,6 +1367,10 @@ const App = (() => {
       .replace(/"/g, '&quot;');
   }
 
+  function safeFilename(str) {
+    return String(str || '匯出檔案').replace(/[\/:*?"<>|]/g, '_');
+  }
+
   function formatBytes(bytes) {
     if (!bytes || bytes <= 0) return '0 KB';
     if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
@@ -1178,6 +1381,12 @@ const App = (() => {
     const d = new Date(ts);
     const pad = (n) => String(n).padStart(2, '0');
     return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function todayTag() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
   }
 
   function showToast(msg, isError = false) {
@@ -1286,7 +1495,7 @@ const App = (() => {
       btnBack.style.display = 'none';
       titleEl.textContent = '設備巡檢';
       actionsEl.innerHTML = `
-        <button class="icon-btn" title="更多功能" onclick="App.openHomeMenu()">
+        <button class="icon-btn" title="全部資料匯出與備份" onclick="App.openHomeMenu()">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></svg>
         </button>
       `;
@@ -1330,6 +1539,11 @@ const App = (() => {
 
       btnBack.style.display = 'inline-flex';
       titleEl.textContent = folder.name;
+      actionsEl.innerHTML = `
+        <button class="icon-btn" title="匯出此資料夾" onclick="App.openFolderExportSheet('${folder.id}')">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+        </button>
+      `;
 
       const checklists = await DB.getByIndex('checklists', 'folderId', folder.id);
       const allEqs = await DB.getAll('equipments');
@@ -1374,7 +1588,7 @@ const App = (() => {
       subEl.textContent = `編號前綴：${checklist.codePrefix}（下一號：${checklist.codePrefix}-${String(checklist.nextSequence).padStart(3, '0')}）`;
 
       actionsEl.innerHTML = `
-        <button class="icon-btn" title="分享或匯出此清單" onclick="App.openShareSheet('${checklist.id}')">
+        <button class="icon-btn" title="匯出此清單" onclick="App.openChecklistExportSheet('${checklist.id}')">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
         </button>
       `;
@@ -1591,7 +1805,7 @@ const App = (() => {
 
     else if (state.view === 'settings') {
       btnBack.style.display = 'inline-flex';
-      titleEl.textContent = '備份與空間清理';
+      titleEl.textContent = '全部匯出與空間清理';
       bottomBar.style.display = 'none';
 
       const folders = await DB.getAll('folders');
@@ -1616,10 +1830,20 @@ const App = (() => {
         }
       }
 
-      const resInp = document.getElementById('restoreBackupInput');
-      if (resInp) resInp.value = '';
+      const impInp = document.getElementById('importArchiveInput');
+      if (impInp) impInp.value = '';
 
       mainEl.innerHTML = `
+        <div class="sheet-title" style="font-size:16px;">匯出手機上全部資料</div>
+        <div class="stat-box">
+          <div style="font-size:14px;color:var(--text-sub);margin-bottom:14px;">
+            可將手機上所有資料夾、清單與設備紀錄一次完整匯出（支持全機 ZIP 備份或全機 Excel 總表）。
+          </div>
+          <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataZip()">📦 匯出手機上全部資料（.zip 含照片完整備份）</button>
+          <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataExcel()">📊 匯出手機上全部資料（.xlsx Excel 總表，不含圖片）</button>
+          <label for="importArchiveInput" class="btn btn-outline" style="width:100%;" role="button">📥 匯入 / 還原檔案（清單 / 資料夾 / 全機備份）</label>
+        </div>
+
         <div class="sheet-title" style="font-size:16px;">本機儲存空間統計</div>
         <div class="stat-box">
           <div class="stat-row"><span>資料規模</span><span>${folders.length} 資料夾 / ${checklists.length} 清單 / ${equipments.length} 設備</span></div>
@@ -1627,15 +1851,6 @@ const App = (() => {
           <div class="stat-row"><span>未使用的圖片</span><span style="color:${unusedImageCount > 0 ? 'var(--danger)' : 'inherit'}">${unusedImageCount} 張（${formatBytes(unusedImageBytes)}）</span></div>
         </div>
         <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:24px;" onclick="App.cleanupUnusedImages()">🧹 一鍵清理未使用的圖片</button>
-
-        <div class="sheet-title" style="font-size:16px;">全機備份與還原</div>
-        <div class="stat-box">
-          <div style="font-size:14px;color:var(--text-sub);margin-bottom:14px;">
-            將所有資料夾、清單、設備紀錄與照片打包成單一 ZIP 檔下載保存，更換手機時可一鍵完整還原。
-          </div>
-          <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportFullBackup()">📦 一鍵匯出全機備份（ZIP）</button>
-          <label for="restoreBackupInput" class="btn btn-outline" style="width:100%;" role="button">📥 從備份 ZIP 檔還原</label>
-        </div>
       `;
     }
   }
@@ -1677,10 +1892,14 @@ const App = (() => {
   }
 
   function openHomeMenu() {
+    const impInp = document.getElementById('importArchiveInput');
+    if (impInp) impInp.value = '';
     openModal(`
-      <div class="sheet-title">更多功能</div>
-      <button type="button" class="sheet-item" onclick="App.closeModal(); App.openImportGuide()">📥 匯入同事傳來的清單（.zip / .equiplist）</button>
-      <button type="button" class="sheet-item" onclick="App.closeModal(); App.openSettings()">⚙️ 全機備份與空間清理</button>
+      <div class="sheet-title">全部資料管理</div>
+      <button type="button" class="sheet-item" onclick="App.closeModal(); App.exportAllDataZip()">📦 匯出手機上全部資料（.zip 含照片）</button>
+      <button type="button" class="sheet-item" onclick="App.closeModal(); App.exportAllDataExcel()">📊 匯出手機上全部資料（.xlsx Excel，不含圖片）</button>
+      <label for="importArchiveInput" class="sheet-item" onclick="App.closeModal()" role="button">📥 匯入檔案（清單 / 資料夾 / 全機備份）</label>
+      <button type="button" class="sheet-item" onclick="App.closeModal(); App.openSettings()">⚙️ 儲存空間統計與清理圖片</button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-top:12px;" onclick="App.closeModal()">關閉</button>
     `);
   }
@@ -1735,6 +1954,7 @@ const App = (() => {
     if (!f) return;
     openModal(`
       <div class="sheet-title">${escapeHtml(f.name)}</div>
+      <button type="button" class="sheet-item" onclick="App.closeModal(); App.openFolderExportSheet('${f.id}')">📤 匯出一整個資料夾</button>
       <button type="button" class="sheet-item" onclick="App.closeModal(); App.openFolderForm('${f.id}')">✏️ 重新命名</button>
       <button type="button" class="sheet-item danger" onclick="App.closeModal(); App.confirmDeleteFolder('${f.id}')">🗑️ 刪除資料夾</button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-top:12px;" onclick="App.closeModal()">取消</button>
@@ -1840,7 +2060,7 @@ const App = (() => {
     if (!cl) return;
     openModal(`
       <div class="sheet-title">${escapeHtml(cl.name)}</div>
-      <button type="button" class="sheet-item" onclick="App.closeModal(); App.openShareSheet('${cl.id}')">📤 分享與匯出清單</button>
+      <button type="button" class="sheet-item" onclick="App.closeModal(); App.openChecklistExportSheet('${cl.id}')">📤 匯出此清單</button>
       <button type="button" class="sheet-item" onclick="App.closeModal(); App.openChecklistForm('${cl.id}')">✏️ 編輯清單與前綴</button>
       <button type="button" class="sheet-item danger" onclick="App.closeModal(); App.confirmDeleteChecklist('${cl.id}')">🗑️ 刪除清單</button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-top:12px;" onclick="App.closeModal()">取消</button>
@@ -1875,9 +2095,6 @@ const App = (() => {
     render();
   }
 
-  // ==========================================================================
-  // 草稿詢問與直接原生相機觸發
-  // ==========================================================================
   async function openDraftPrompt() {
     const draft = await DB.getById('drafts', state.checklistId);
     if (!draft) return render();
@@ -2215,32 +2432,8 @@ const App = (() => {
   }
 
   // ==========================================================================
-  // 5. 三模式離線匯出分享：
-  //    (1) 同事接力 .zip（含照片與完整資料，可匯入接續編輯）
-  //    (2) Excel 表格 .xlsx（不含圖片，適合電腦彙整統計）
-  //    (3) 獨立 HTML 網頁報告（Line 預覽友善，免安裝直接看圖）
+  // 6. 統一檔案下載與分享觸發器
   // ==========================================================================
-  async function openShareSheet(checklistId) {
-    const cl = await DB.getById('checklists', checklistId);
-    const eqs = await DB.getByIndex('equipments', 'checklistId', checklistId);
-    openModal(`
-      <div class="sheet-title">匯出與分享「${escapeHtml(cl.name)}」（共 ${eqs.length} 筆）</div>
-      <div style="font-size:14px;color:var(--text-sub);margin-bottom:14px;">
-        請依據用途選擇匯出格式：
-      </div>
-      <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportEquiplist('${cl.id}')">
-        📦 匯出整個清單（.zip 含照片接力包）
-      </button>
-      <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistExcel('${cl.id}')">
-        📊 匯出 Excel 表格（.xlsx 不含圖片）
-      </button>
-      <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportStandaloneHtmlReport('${cl.id}')">
-        📄 匯出網頁看圖報告（.html 免安裝檢視）
-      </button>
-      <button type="button" class="btn btn-outline" style="width:100%;" onclick="App.closeModal()">取消</button>
-    `);
-  }
-
   function triggerDownloadOrShare(blob, filename, title) {
     const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -2267,8 +2460,28 @@ const App = (() => {
     showToast(`已產生檔案：${filename}`);
   }
 
-  // 模式 1：匯出整個清單（標準 .zip 含照片與 JSON）
-  async function exportEquiplist(checklistId) {
+  // ==========================================================================
+  // 7. 層級一：匯出單一清單（ZIP 含照片 / Excel 不含圖 / HTML 報告）
+  // ==========================================================================
+  async function openChecklistExportSheet(checklistId) {
+    const cl = await DB.getById('checklists', checklistId);
+    const eqs = await DB.getByIndex('equipments', 'checklistId', checklistId);
+    openModal(`
+      <div class="sheet-title">匯出清單「${escapeHtml(cl.name)}」（共 ${eqs.length} 筆）</div>
+      <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistZip('${cl.id}')">
+        📦 匯出整個清單（.zip 含照片接力包）
+      </button>
+      <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistExcel('${cl.id}')">
+        📊 匯出 Excel 表格（.xlsx 不含圖片）
+      </button>
+      <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistHtmlReport('${cl.id}')">
+        📄 匯出網頁看圖報告（.html 免安裝檢視）
+      </button>
+      <button type="button" class="btn btn-outline" style="width:100%;" onclick="App.closeModal()">取消</button>
+    `);
+  }
+
+  async function exportChecklistZip(checklistId) {
     closeModal();
     setLoading(true, '正在打包整個清單與照片...');
     try {
@@ -2285,13 +2498,11 @@ const App = (() => {
           const imgRec = await DB.getById('images', eq.imageId);
           if (imgRec && imgRec.photoBlob) {
             photoFile = `photos/${eq.imageId}.jpg`;
-            const buf = new Uint8Array(await imgRec.photoBlob.arrayBuffer());
-            zipEntries.push({ name: photoFile, data: buf });
+            zipEntries.push({ name: photoFile, data: new Uint8Array(await imgRec.photoBlob.arrayBuffer()) });
           }
           if (imgRec && imgRec.thumbBlob) {
             thumbFile = `thumbs/${eq.imageId}.jpg`;
-            const tBuf = new Uint8Array(await imgRec.thumbBlob.arrayBuffer());
-            zipEntries.push({ name: thumbFile, data: tBuf });
+            zipEntries.push({ name: thumbFile, data: new Uint8Array(await imgRec.thumbBlob.arrayBuffer()) });
           }
         }
         exportEquipments.push({
@@ -2317,151 +2528,14 @@ const App = (() => {
         equipments: exportEquipments
       };
 
-      zipEntries.push({
-        name: 'manifest.json',
-        data: encoder.encode(JSON.stringify(manifest))
-      });
-
+      zipEntries.push({ name: 'manifest.json', data: encoder.encode(JSON.stringify(manifest)) });
       const zipBlob = MiniZip.createZip(zipEntries);
-      const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-      const safeName = cl.name.replace(/[\/:*?"<>|]/g, '_');
       setLoading(false);
-      triggerDownloadOrShare(zipBlob, `${safeName}_完整清單_${dateStr}.zip`, cl.name);
-    } catch (err) {
+      triggerDownloadOrShare(zipBlob, `${safeFilename(cl.name)}_清單_${todayTag()}.zip`, cl.name);
+    } catch (_) {
       setLoading(false);
       showToast('打包失敗，請確認手機儲存空間是否充足', true);
     }
-  }
-
-  // 模式 2：純原生零依賴產生標準 Excel (.xlsx) 檔案（不含圖片，適合 Excel / Numbers 直接開啟）
-  function buildXlsxBlob(sheetName, rows) {
-    const encoder = new TextEncoder();
-    const xmlEsc = (v) => String(v == null ? '' : v)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-
-    const safeSheet = xmlEsc(sheetName.slice(0, 30) || '設備清單');
-
-    // 建立 SharedStrings 與 Sheet XML
-    const sharedStrings = [];
-    const ssMap = new Map();
-    function getSsIndex(str) {
-      const s = String(str == null ? '' : str);
-      if (ssMap.has(s)) return ssMap.get(s);
-      const idx = sharedStrings.length;
-      sharedStrings.push(s);
-      ssMap.set(s, idx);
-      return idx;
-    }
-
-    const colLetters = (idx) => {
-      let s = '';
-      let n = idx + 1;
-      while (n > 0) {
-        const rem = (n - 1) % 26;
-        s = String.fromCharCode(65 + rem) + s;
-        n = Math.floor((n - 1) / 26);
-      }
-      return s;
-    };
-
-    let sheetRowsXml = '';
-    rows.forEach((row, rIdx) => {
-      const rNum = rIdx + 1;
-      const styleAttr = rIdx === 0 ? ' s="1"' : '';
-      let cellsXml = '';
-      row.forEach((val, cIdx) => {
-        const cellRef = `${colLetters(cIdx)}${rNum}`;
-        const ssIdx = getSsIndex(val);
-        cellsXml += `<c r="${cellRef}" t="s"${styleAttr}><v>${ssIdx}</v></c>`;
-      });
-      sheetRowsXml += `<row r="${rNum}">${cellsXml}</row>`;
-    });
-
-    const ssItemsXml = sharedStrings.map(s => `<si><t xml:space="preserve">${xmlEsc(s)}</t></si>`).join('');
-
-    const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
-  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-  <Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
-</Types>`;
-
-    const relsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
-</Relationships>`;
-
-    const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets>
-    <sheet name="${safeSheet}" sheetId="1" r:id="rId1"/>
-  </sheets>
-</workbook>`;
-
-    const workbookRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>
-</Relationships>`;
-
-    const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <fonts count="2">
-    <font><sz val="11"/><name val="Calibri"/></font>
-    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
-  </fonts>
-  <fills count="3">
-    <fill><patternFill patternType="none"/></fill>
-    <fill><patternFill patternType="gray125"/></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FF1B365D"/></patternFill></fill>
-  </fills>
-  <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
-  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="2">
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
-  </cellXfs>
-</styleSheet>`;
-
-    const sharedStringsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${sharedStrings.length}" uniqueCount="${sharedStrings.length}">
-  ${ssItemsXml}
-</sst>`;
-
-    const sheet1Xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <cols>
-    <col min="1" max="1" width="16" customWidth="1"/>
-    <col min="2" max="2" width="26" customWidth="1"/>
-    <col min="3" max="3" width="22" customWidth="1"/>
-    <col min="4" max="4" width="24" customWidth="1"/>
-    <col min="5" max="5" width="36" customWidth="1"/>
-    <col min="6" max="6" width="20" customWidth="1"/>
-  </cols>
-  <sheetData>${sheetRowsXml}</sheetData>
-</worksheet>`;
-
-    const zipEntries = [
-      { name: '[Content_Types].xml', data: encoder.encode(contentTypesXml) },
-      { name: '_rels/.rels', data: encoder.encode(relsXml) },
-      { name: 'xl/workbook.xml', data: encoder.encode(workbookXml) },
-      { name: 'xl/_rels/workbook.xml.rels', data: encoder.encode(workbookRelsXml) },
-      { name: 'xl/styles.xml', data: encoder.encode(stylesXml) },
-      { name: 'xl/sharedStrings.xml', data: encoder.encode(sharedStringsXml) },
-      { name: 'xl/worksheets/sheet1.xml', data: encoder.encode(sheet1Xml) }
-    ];
-
-    const rawZip = MiniZip.createZip(zipEntries);
-    return new Blob([rawZip], {
-      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    });
   }
 
   async function exportChecklistExcel(checklistId) {
@@ -2470,13 +2544,9 @@ const App = (() => {
     try {
       const cl = await DB.getById('checklists', checklistId);
       const eqs = await DB.getByIndex('equipments', 'checklistId', checklistId);
-      // 依編號順序排列方便閱讀
       eqs.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
 
-      const rows = [
-        ['設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間']
-      ];
-
+      const rows = [['設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間']];
       for (const eq of eqs) {
         rows.push([
           eq.code || '',
@@ -2488,19 +2558,16 @@ const App = (() => {
         ]);
       }
 
-      const xlsxBlob = buildXlsxBlob(cl.name, rows);
-      const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-      const safeName = cl.name.replace(/[\/:*?"<>|]/g, '_');
+      const xlsxBlob = MiniXlsx.createWorkbookBlob([{ name: cl.name, rows }]);
       setLoading(false);
-      triggerDownloadOrShare(xlsxBlob, `${safeName}_${dateStr}.xlsx`, `${cl.name} Excel 清單`);
-    } catch (err) {
+      triggerDownloadOrShare(xlsxBlob, `${safeFilename(cl.name)}_${todayTag()}.xlsx`, `${cl.name} Excel 清單`);
+    } catch (_) {
       setLoading(false);
       showToast('產生 Excel 檔案失敗，請稍後再試', true);
     }
   }
 
-  // 模式 3：獨立 HTML 網頁報告（Line 預覽友善）
-  async function exportStandaloneHtmlReport(checklistId) {
+  async function exportChecklistHtmlReport(checklistId) {
     closeModal();
     setLoading(true, '正在生成網頁看圖報告...');
     try {
@@ -2569,87 +2636,374 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
 </div></body></html>`;
 
       const htmlBlob = new Blob([reportHtml], { type: 'text/html;charset=utf-8' });
-      const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-      const safeName = cl.name.replace(/[\/:*?"<>|]/g, '_');
       setLoading(false);
-      triggerDownloadOrShare(htmlBlob, `${safeName}_報告_${dateStr}.html`, `${cl.name} 巡檢報告`);
-    } catch (err) {
+      triggerDownloadOrShare(htmlBlob, `${safeFilename(cl.name)}_報告_${todayTag()}.html`, `${cl.name} 巡檢報告`);
+    } catch (_) {
       setLoading(false);
       showToast('產生網頁報告失敗，請稍後再試', true);
     }
   }
 
-  function openImportGuide() {
-    const impInp = document.getElementById('importListInput');
-    if (impInp) impInp.value = '';
+  // ==========================================================================
+  // 8. 層級二：匯出一整個資料夾（包含內部所有清單與設備，支援 ZIP 含照片 / Excel 多分頁不含照片）
+  // ==========================================================================
+  async function openFolderExportSheet(folderId) {
+    const folder = await DB.getById('folders', folderId);
+    const checklists = await DB.getByIndex('checklists', 'folderId', folderId);
+    let totalEqs = 0;
+    for (const c of checklists) {
+      const eqs = await DB.getByIndex('equipments', 'checklistId', c.id);
+      totalEqs += eqs.length;
+    }
+
     openModal(`
-      <div class="sheet-title">匯入同事傳來的清單</div>
-      <div class="info-banner">
-        <strong>📱 從 Line 接收檔案的操作步驟：</strong><br>
-        1. 請先在 Line 聊天室點擊該 <code>.zip</code> 檔案，並選擇「儲存到檔案 / 下載」。<br>
-        2. 點擊下方按鈕，前往「下載項目」選取該檔案即可匯入。
+      <div class="sheet-title">匯出資料夾「${escapeHtml(folder.name)}」</div>
+      <div style="font-size:14px;color:var(--text-sub);margin-bottom:14px;">
+        內含 <strong>${checklists.length} 份清單</strong>、共 <strong>${totalEqs} 筆設備</strong>：
       </div>
-      <label for="importListInput" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.closeModal()" role="button">📂 選擇清單檔案（.zip / .equiplist）</label>
+      <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportFolderZip('${folder.id}')">
+        📦 匯出整個資料夾（.zip 含所有照片與清單）
+      </button>
+      <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportFolderExcel('${folder.id}')">
+        📊 匯出整個資料夾 Excel（.xlsx 多分頁，不含圖片）
+      </button>
       <button type="button" class="btn btn-outline" style="width:100%;" onclick="App.closeModal()">取消</button>
     `);
   }
 
-  async function onImportFileSelected(event) {
+  async function exportFolderZip(folderId) {
+    closeModal();
+    setLoading(true, '正在打包整個資料夾與所有照片...');
+    try {
+      const folder = await DB.getById('folders', folderId);
+      const checklists = await DB.getByIndex('checklists', 'folderId', folderId);
+      const encoder = new TextEncoder();
+      const zipEntries = [];
+      const packedImageIds = new Set();
+      const checklistPackages = [];
+
+      for (const cl of checklists) {
+        const eqs = await DB.getByIndex('equipments', 'checklistId', cl.id);
+        const exportEqs = [];
+        for (const eq of eqs) {
+          let photoFile = null;
+          let thumbFile = null;
+          if (eq.imageId) {
+            const imgRec = await DB.getById('images', eq.imageId);
+            if (imgRec && imgRec.photoBlob) {
+              photoFile = `photos/${eq.imageId}.jpg`;
+              if (!packedImageIds.has(photoFile)) {
+                packedImageIds.add(photoFile);
+                zipEntries.push({ name: photoFile, data: new Uint8Array(await imgRec.photoBlob.arrayBuffer()) });
+              }
+            }
+            if (imgRec && imgRec.thumbBlob) {
+              thumbFile = `thumbs/${eq.imageId}.jpg`;
+              if (!packedImageIds.has(thumbFile)) {
+                packedImageIds.add(thumbFile);
+                zipEntries.push({ name: thumbFile, data: new Uint8Array(await imgRec.thumbBlob.arrayBuffer()) });
+              }
+            }
+          }
+          exportEqs.push({
+            code: eq.code,
+            name: eq.name,
+            location: eq.location || '',
+            materials: eq.materials || '',
+            note: eq.note || '',
+            photoFile,
+            thumbFile,
+            createdAt: eq.createdAt
+          });
+        }
+        checklistPackages.push({
+          name: cl.name,
+          codePrefix: cl.codePrefix,
+          nextSequence: cl.nextSequence,
+          equipments: exportEqs
+        });
+      }
+
+      const folderManifest = {
+        format: 'equipfolder-web-v1',
+        exportedAt: Date.now(),
+        folder: { name: folder.name },
+        checklists: checklistPackages
+      };
+
+      zipEntries.push({
+        name: 'folder_manifest.json',
+        data: encoder.encode(JSON.stringify(folderManifest))
+      });
+
+      const zipBlob = MiniZip.createZip(zipEntries);
+      setLoading(false);
+      triggerDownloadOrShare(zipBlob, `${safeFilename(folder.name)}_資料夾_${todayTag()}.zip`, `${folder.name} 資料夾匯出`);
+    } catch (_) {
+      setLoading(false);
+      showToast('資料夾打包失敗，請確認儲存空間是否充足', true);
+    }
+  }
+
+  async function exportFolderExcel(folderId) {
+    closeModal();
+    setLoading(true, '正在產生資料夾 Excel 活頁簿（不含圖片）...');
+    try {
+      const folder = await DB.getById('folders', folderId);
+      const checklists = await DB.getByIndex('checklists', 'folderId', folderId);
+      const sheets = [];
+
+      for (const cl of checklists) {
+        const eqs = await DB.getByIndex('equipments', 'checklistId', cl.id);
+        eqs.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
+        const rows = [['設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間']];
+        for (const eq of eqs) {
+          rows.push([
+            eq.code || '',
+            eq.name || '',
+            eq.location || '',
+            eq.materials || '',
+            eq.note || '',
+            formatDate(eq.createdAt)
+          ]);
+        }
+        sheets.push({ name: cl.name, rows });
+      }
+
+      const xlsxBlob = MiniXlsx.createWorkbookBlob(sheets);
+      setLoading(false);
+      triggerDownloadOrShare(xlsxBlob, `${safeFilename(folder.name)}_資料夾_${todayTag()}.xlsx`, `${folder.name} Excel`);
+    } catch (_) {
+      setLoading(false);
+      showToast('產生 Excel 失敗，請稍後再試', true);
+    }
+  }
+
+  // ==========================================================================
+  // 9. 層級三：匯出手機上全部資料（ZIP 含照片全機備份 / Excel 全機總表不含圖片）
+  // ==========================================================================
+  async function exportAllDataZip() {
+    setLoading(true, '正在打包手機上全部資料與照片...');
+    try {
+      const folders = await DB.getAll('folders');
+      const checklists = await DB.getAll('checklists');
+      const equipments = await DB.getAll('equipments');
+      const images = await DB.getAll('images');
+
+      const encoder = new TextEncoder();
+      const zipEntries = [];
+      const imageMetas = [];
+
+      for (const img of images) {
+        if (img.photoBlob) {
+          zipEntries.push({
+            name: `images/photo_${img.id}.jpg`,
+            data: new Uint8Array(await img.photoBlob.arrayBuffer())
+          });
+        }
+        if (img.thumbBlob) {
+          zipEntries.push({
+            name: `images/thumb_${img.id}.jpg`,
+            data: new Uint8Array(await img.thumbBlob.arrayBuffer())
+          });
+        }
+        imageMetas.push({
+          id: img.id,
+          sizeBytes: img.sizeBytes || 0,
+          createdAt: img.createdAt || Date.now()
+        });
+      }
+
+      const backupData = {
+        type: 'equiplist-full-backup-v1',
+        createdAt: Date.now(),
+        folders,
+        checklists,
+        equipments,
+        imageMetas
+      };
+
+      zipEntries.push({
+        name: 'backup.json',
+        data: encoder.encode(JSON.stringify(backupData))
+      });
+
+      const zipBlob = MiniZip.createZip(zipEntries);
+      setLoading(false);
+      triggerDownloadOrShare(zipBlob, `設備巡檢全部資料_${todayTag()}.zip`, '設備巡檢全部資料');
+    } catch (_) {
+      setLoading(false);
+      showToast('匯出全部資料失敗，請確認儲存空間是否足夠', true);
+    }
+  }
+
+  async function exportAllDataExcel() {
+    setLoading(true, '正在產生全部資料 Excel 總表（不含圖片）...');
+    try {
+      const folders = await DB.getAll('folders');
+      const checklists = await DB.getAll('checklists');
+      const equipments = await DB.getAll('equipments');
+
+      const folderMap = new Map(folders.map(f => [f.id, f.name]));
+      const checklistMap = new Map(checklists.map(c => [c.id, c]));
+
+      // 第一個分頁：全機設備總表
+      const summaryRows = [['所屬資料夾', '所屬清單', '設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間']];
+      const sortedEqs = [...equipments].sort((a, b) => b.createdAt - a.createdAt);
+      for (const eq of sortedEqs) {
+        const cl = checklistMap.get(eq.checklistId);
+        const fName = cl ? (folderMap.get(cl.folderId) || '未分類') : '未分類';
+        const cName = cl ? cl.name : '未分類';
+        summaryRows.push([
+          fName,
+          cName,
+          eq.code || '',
+          eq.name || '',
+          eq.location || '',
+          eq.materials || '',
+          eq.note || '',
+          formatDate(eq.createdAt)
+        ]);
+      }
+
+      const sheets = [{ name: '全部設備總表', rows: summaryRows }];
+
+      // 依各清單建立獨立分頁
+      for (const cl of checklists) {
+        const fName = folderMap.get(cl.folderId) || '';
+        const clEqs = equipments.filter(e => e.checklistId === cl.id);
+        clEqs.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
+        const rows = [['設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間']];
+        for (const eq of clEqs) {
+          rows.push([
+            eq.code || '',
+            eq.name || '',
+            eq.location || '',
+            eq.materials || '',
+            eq.note || '',
+            formatDate(eq.createdAt)
+          ]);
+        }
+        sheets.push({ name: `${fName}-${cl.name}`, rows });
+      }
+
+      const xlsxBlob = MiniXlsx.createWorkbookBlob(sheets);
+      setLoading(false);
+      triggerDownloadOrShare(xlsxBlob, `設備巡檢全部資料_${todayTag()}.xlsx`, '設備巡檢全部資料 Excel');
+    } catch (_) {
+      setLoading(false);
+      showToast('產生 Excel 總表失敗，請稍後再試', true);
+    }
+  }
+
+  // ==========================================================================
+  // 10. 智慧三合一 ZIP 匯入（自動識別：單一清單 / 整個資料夾 / 全機全部資料）
+  // ==========================================================================
+  async function onImportArchiveSelected(event) {
     const file = event.target.files && event.target.files[0];
     event.target.value = '';
     if (!file) return;
 
-    setLoading(true, '正在解析並驗證清單檔案...');
+    setLoading(true, '正在解析檔案內容...');
     try {
       const buf = await file.arrayBuffer();
-      const entries = MiniZip.parseZip(buf);
-      if (!entries['manifest.json']) throw new Error('MISSING_MANIFEST');
-      const manifest = JSON.parse(new TextDecoder().decode(entries['manifest.json']));
-      if (!manifest.checklist || !Array.isArray(manifest.equipments)) throw new Error('BAD_MANIFEST');
+      const entries = await MiniZip.parseZip(buf);
 
-      const folders = await DB.getAll('folders');
+      // 情況 A：全機全部資料備份 (backup.json)
+      if (entries['backup.json']) {
+        const backupData = JSON.parse(new TextDecoder().decode(entries['backup.json']));
+        if (backupData.type !== 'equiplist-full-backup-v1') throw new Error('BAD_BACKUP');
+        setLoading(false);
+        window._pendingRestore = { entries, backupData };
+        openModal(`
+          <div class="sheet-title">偵測到「全部資料完整包」</div>
+          <div style="font-size:15px;color:var(--text-sub);margin-bottom:18px;">
+            匯出時間：<strong>${formatDate(backupData.createdAt)}</strong><br>
+            內含：<strong>${backupData.folders.length} 資料夾、${backupData.checklists.length} 清單、${backupData.equipments.length} 筆設備</strong>。<br><br>
+            <span style="color:var(--danger);">注意：還原將會覆蓋目前手機上的所有資料，確定繼續嗎？</span>
+          </div>
+          <div style="display:flex;gap:10px;">
+            <button type="button" class="btn btn-outline" onclick="App.closeModal()">取消</button>
+            <button type="button" class="btn btn-danger" onclick="App.executeFullRestore()">確定還原覆蓋</button>
+          </div>
+        `);
+        return;
+      }
+
+      // 情況 B：整個資料夾包 (folder_manifest.json)
+      if (entries['folder_manifest.json']) {
+        const fManifest = JSON.parse(new TextDecoder().decode(entries['folder_manifest.json']));
+        if (fManifest.format !== 'equipfolder-web-v1' || !Array.isArray(fManifest.checklists)) {
+          throw new Error('BAD_FOLDER_MANIFEST');
+        }
+        let totalEq = 0;
+        fManifest.checklists.forEach(c => { totalEq += (c.equipments || []).length; });
+        setLoading(false);
+        window._pendingFolderImport = { entries, fManifest };
+        openModal(`
+          <div class="sheet-title">偵測到「整個資料夾」：${escapeHtml(fManifest.folder.name)}</div>
+          <div style="font-size:15px;color:var(--text-sub);margin-bottom:16px;">
+            內含 <strong>${fManifest.checklists.length} 份清單</strong>、共 <strong>${totalEq} 筆設備</strong>。<br>
+            匯入後將自動建立此資料夾並還原內部所有清單與照片。
+          </div>
+          <div style="display:flex;gap:10px;">
+            <button type="button" class="btn btn-outline" onclick="App.closeModal()">取消</button>
+            <button type="button" class="btn btn-primary" onclick="App.executeFolderImport()">開始匯入資料夾</button>
+          </div>
+        `);
+        return;
+      }
+
+      // 情況 C：單一清單包 (manifest.json)
+      if (entries['manifest.json']) {
+        const manifest = JSON.parse(new TextDecoder().decode(entries['manifest.json']));
+        if (!manifest.checklist || !Array.isArray(manifest.equipments)) throw new Error('BAD_MANIFEST');
+        const folders = await DB.getAll('folders');
+        setLoading(false);
+
+        const folderOptions = folders.length > 0
+          ? folders.map(f => `<option value="${f.id}">${escapeHtml(f.name)}</option>`).join('')
+          : `<option value="__NEW__">自動建立「匯入清單」資料夾</option>`;
+
+        window._pendingChecklistImport = { entries, manifest };
+        openModal(`
+          <div class="sheet-title">匯入清單：${escapeHtml(manifest.checklist.name)}</div>
+          <div style="font-size:15px;color:var(--text-sub);margin-bottom:14px;">
+            內含 <strong>${manifest.equipments.length} 筆設備</strong>（前綴：${escapeHtml(manifest.checklist.codePrefix)}）
+          </div>
+          <div class="form-group">
+            <label class="form-label">選擇匯入目標資料夾</label>
+            <select class="form-control" id="impTargetFolder">${folderOptions}</select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">若遇到相同清單名稱或重複編號</label>
+            <select class="form-control" id="impMode">
+              <option value="merge">合併匯入（編號衝突時自動加 -2、-3 後綴）</option>
+              <option value="replace">取代覆蓋（清空同名清單後重新寫入）</option>
+            </select>
+          </div>
+          <div style="display:flex;gap:10px;">
+            <button type="button" class="btn btn-outline" onclick="App.closeModal()">取消</button>
+            <button type="button" class="btn btn-primary" onclick="App.executeChecklistImport()">開始匯入</button>
+          </div>
+        `);
+        return;
+      }
+
+      throw new Error('UNKNOWN_ARCHIVE');
+    } catch (_) {
       setLoading(false);
-
-      const folderOptions = folders.length > 0
-        ? folders.map(f => `<option value="${f.id}">${escapeHtml(f.name)}</option>`).join('')
-        : `<option value="__NEW__">自動建立「匯入清單」資料夾</option>`;
-
-      window._pendingImport = { entries, manifest };
-
-      openModal(`
-        <div class="sheet-title">匯入預覽：${escapeHtml(manifest.checklist.name)}</div>
-        <div style="font-size:15px;color:var(--text-sub);margin-bottom:14px;">
-          內含 <strong>${manifest.equipments.length} 筆設備</strong>（前綴：${escapeHtml(manifest.checklist.codePrefix)}）
-        </div>
-        <div class="form-group">
-          <label class="form-label">選擇匯入目標資料夾</label>
-          <select class="form-control" id="impTargetFolder">${folderOptions}</select>
-        </div>
-        <div class="form-group">
-          <label class="form-label">若遇到相同清單名稱或重複編號</label>
-          <select class="form-control" id="impMode">
-            <option value="merge">合併匯入（編號衝突時自動加 -2、-3 後綴）</option>
-            <option value="replace">取代覆蓋（清空同名清單後重新寫入）</option>
-          </select>
-        </div>
-        <div style="display:flex;gap:10px;">
-          <button type="button" class="btn btn-outline" onclick="App.closeModal()">取消</button>
-          <button type="button" class="btn btn-primary" onclick="App.executeImport()">開始匯入</button>
-        </div>
-      `);
-    } catch (err) {
-      setLoading(false);
-      showToast('這個檔案似乎不完整或格式不符（請確認不是全機備份檔）', true);
+      showToast('這個檔案似乎不完整或不是本工具匯出的 ZIP 檔', true);
     }
   }
 
-  async function executeImport() {
-    const pending = window._pendingImport;
+  async function executeChecklistImport() {
+    const pending = window._pendingChecklistImport;
     if (!pending) return;
     const targetFolderVal = document.getElementById('impTargetFolder').value;
     const mode = document.getElementById('impMode').value;
     closeModal();
-    setLoading(true, '正在寫入設備與照片資料...');
+    setLoading(true, '正在寫入清單與照片資料...');
 
     try {
       let folderId = targetFolderVal;
@@ -2740,7 +3094,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       targetChecklist.updatedAt = Date.now();
       await DB.put('checklists', targetChecklist);
 
-      window._pendingImport = null;
+      window._pendingChecklistImport = null;
       setLoading(false);
       state.folderId = folderId;
       state.checklistId = targetChecklist.id;
@@ -2761,142 +3115,98 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       } else {
         showToast(`成功匯入 ${successCount} 筆設備資料`);
       }
-    } catch (err) {
+    } catch (_) {
       setLoading(false);
       showToast('匯入過程發生錯誤，請確認手機儲存空間是否充足', true);
     }
   }
 
-  // 清理未使用的圖片
-  async function cleanupUnusedImages() {
-    setLoading(true, '正在掃描並清理未使用的圖片...');
-    try {
-      const equipments = await DB.getAll('equipments');
-      const drafts = await DB.getAll('drafts');
-      const images = await DB.getAll('images');
-
-      const validIds = new Set();
-      equipments.forEach(e => { if (e.imageId) validIds.add(e.imageId); });
-      drafts.forEach(d => { if (d.imageId) validIds.add(d.imageId); });
-
-      let deletedCount = 0;
-      let freedBytes = 0;
-      for (const img of images) {
-        if (!validIds.has(img.id)) {
-          freedBytes += (img.sizeBytes || 0);
-          deletedCount++;
-          await DB.remove('images', img.id);
-        }
-      }
-
-      setLoading(false);
-      if (deletedCount === 0) {
-        showToast('目前空間很乾淨，沒有未引用的圖片');
-      } else {
-        showToast(`已清理 ${deletedCount} 張未使用的圖片，釋放 ${formatBytes(freedBytes)}`);
-        render();
-      }
-    } catch (_) {
-      setLoading(false);
-      showToast('清理失敗，請稍後再試', true);
-    }
-  }
-
-  async function exportFullBackup() {
-    setLoading(true, '正在打包全機資料庫與所有照片...');
-    try {
-      const folders = await DB.getAll('folders');
-      const checklists = await DB.getAll('checklists');
-      const equipments = await DB.getAll('equipments');
-      const images = await DB.getAll('images');
-
-      const encoder = new TextEncoder();
-      const zipEntries = [];
-      const imageMetas = [];
-
-      for (const img of images) {
-        if (img.photoBlob) {
-          zipEntries.push({
-            name: `images/photo_${img.id}.jpg`,
-            data: new Uint8Array(await img.photoBlob.arrayBuffer())
-          });
-        }
-        if (img.thumbBlob) {
-          zipEntries.push({
-            name: `images/thumb_${img.id}.jpg`,
-            data: new Uint8Array(await img.thumbBlob.arrayBuffer())
-          });
-        }
-        imageMetas.push({
-          id: img.id,
-          sizeBytes: img.sizeBytes || 0,
-          createdAt: img.createdAt || Date.now()
-        });
-      }
-
-      const backupData = {
-        type: 'equiplist-full-backup-v1',
-        createdAt: Date.now(),
-        folders,
-        checklists,
-        equipments,
-        imageMetas
-      };
-
-      zipEntries.push({
-        name: 'backup.json',
-        data: encoder.encode(JSON.stringify(backupData))
-      });
-
-      const zipBlob = MiniZip.createZip(zipEntries);
-      const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-      setLoading(false);
-      triggerDownloadOrShare(zipBlob, `設備巡檢全機備份_${dateStr}.zip`, '設備巡檢全機備份');
-    } catch (err) {
-      setLoading(false);
-      showToast('全機備份失敗，請確認儲存空間是否足夠', true);
-    }
-  }
-
-  async function onRestoreFileSelected(event) {
-    const file = event.target.files && event.target.files[0];
-    event.target.value = '';
-    if (!file) return;
-
-    setLoading(true, '正在驗證備份檔案...');
-    try {
-      const buf = await file.arrayBuffer();
-      const entries = MiniZip.parseZip(buf);
-      if (!entries['backup.json']) throw new Error('NOT_FULL_BACKUP');
-      const backupData = JSON.parse(new TextDecoder().decode(entries['backup.json']));
-      if (backupData.type !== 'equiplist-full-backup-v1') throw new Error('WRONG_BACKUP_TYPE');
-
-      setLoading(false);
-      window._pendingBackup = { entries, backupData };
-
-      openModal(`
-        <div class="sheet-title">確定還原此全機備份？</div>
-        <div style="font-size:15px;color:var(--text-sub);margin-bottom:18px;">
-          備份建立時間：<strong>${formatDate(backupData.createdAt)}</strong><br>
-          內含：${backupData.folders.length} 資料夾、${backupData.checklists.length} 清單、${backupData.equipments.length} 筆設備。<br><br>
-          <span style="color:var(--danger);">注意：還原將會覆蓋目前手機上的所有資料，確定繼續嗎？</span>
-        </div>
-        <div style="display:flex;gap:10px;">
-          <button type="button" class="btn btn-outline" onclick="App.closeModal()">取消</button>
-          <button type="button" class="btn btn-danger" onclick="App.executeRestore()">確定還原覆蓋</button>
-        </div>
-      `);
-    } catch (_) {
-      setLoading(false);
-      showToast('這不是有效的全機備份 ZIP 檔（單一清單請從首頁「匯入清單」操作）', true);
-    }
-  }
-
-  async function executeRestore() {
-    const pending = window._pendingBackup;
+  async function executeFolderImport() {
+    const pending = window._pendingFolderImport;
     if (!pending) return;
     closeModal();
-    setLoading(true, '正在還原資料庫與所有照片...');
+    setLoading(true, '正在寫入資料夾與所有清單...');
+
+    try {
+      const { entries, fManifest } = pending;
+      const newFolderId = uuid();
+      await DB.put('folders', {
+        id: newFolderId,
+        name: fManifest.folder.name,
+        order: Date.now(),
+        createdAt: Date.now()
+      });
+
+      const imageIdMap = new Map(); // archivePath -> newImageId
+      let totalEqCount = 0;
+
+      for (const clPkg of fManifest.checklists) {
+        const newChecklistId = uuid();
+        await DB.put('checklists', {
+          id: newChecklistId,
+          folderId: newFolderId,
+          name: clPkg.name,
+          codePrefix: clPkg.codePrefix || 'EQ',
+          nextSequence: clPkg.nextSequence || ((clPkg.equipments || []).length + 1),
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        });
+
+        for (const item of (clPkg.equipments || [])) {
+          let newImageId = null;
+          if (item.photoFile && entries[item.photoFile]) {
+            if (imageIdMap.has(item.photoFile)) {
+              newImageId = imageIdMap.get(item.photoFile);
+            } else {
+              newImageId = uuid();
+              const photoBlob = new Blob([entries[item.photoFile]], { type: 'image/jpeg' });
+              const thumbBlob = (item.thumbFile && entries[item.thumbFile])
+                ? new Blob([entries[item.thumbFile]], { type: 'image/jpeg' })
+                : photoBlob;
+              await DB.put('images', {
+                id: newImageId,
+                photoBlob,
+                thumbBlob,
+                sizeBytes: photoBlob.size + thumbBlob.size,
+                createdAt: Date.now()
+              });
+              imageIdMap.set(item.photoFile, newImageId);
+            }
+          }
+
+          await DB.put('equipments', {
+            id: uuid(),
+            checklistId: newChecklistId,
+            code: item.code,
+            name: item.name,
+            location: item.location || '',
+            materials: item.materials || '',
+            note: item.note || '',
+            imageId: newImageId,
+            createdAt: item.createdAt || Date.now(),
+            updatedAt: Date.now()
+          });
+          totalEqCount++;
+        }
+      }
+
+      window._pendingFolderImport = null;
+      setLoading(false);
+      state.folderId = newFolderId;
+      state.view = 'checklists';
+      showToast(`已成功匯入資料夾「${fManifest.folder.name}」（共 ${totalEqCount} 筆設備）`);
+      render();
+    } catch (_) {
+      setLoading(false);
+      showToast('資料夾匯入失敗，請確認手機儲存空間是否充足', true);
+    }
+  }
+
+  async function executeFullRestore() {
+    const pending = window._pendingRestore;
+    if (!pending) return;
+    closeModal();
+    setLoading(true, '正在還原全部資料與照片...');
 
     try {
       const { entries, backupData } = pending;
@@ -2929,14 +3239,51 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         }
       }
 
-      window._pendingBackup = null;
+      window._pendingRestore = null;
       setLoading(false);
       state.view = 'folders';
-      showToast('全機備份還原成功！');
+      showToast('全部資料還原成功！');
       render();
     } catch (_) {
       setLoading(false);
       showToast('還原過程發生錯誤，請重新嘗試', true);
+    }
+  }
+
+  // ==========================================================================
+  // 11. 清理未使用的圖片
+  // ==========================================================================
+  async function cleanupUnusedImages() {
+    setLoading(true, '正在掃描並清理未使用的圖片...');
+    try {
+      const equipments = await DB.getAll('equipments');
+      const drafts = await DB.getAll('drafts');
+      const images = await DB.getAll('images');
+
+      const validIds = new Set();
+      equipments.forEach(e => { if (e.imageId) validIds.add(e.imageId); });
+      drafts.forEach(d => { if (d.imageId) validIds.add(d.imageId); });
+
+      let deletedCount = 0;
+      let freedBytes = 0;
+      for (const img of images) {
+        if (!validIds.has(img.id)) {
+          freedBytes += (img.sizeBytes || 0);
+          deletedCount++;
+          await DB.remove('images', img.id);
+        }
+      }
+
+      setLoading(false);
+      if (deletedCount === 0) {
+        showToast('目前空間很乾淨，沒有未引用的圖片');
+      } else {
+        showToast(`已清理 ${deletedCount} 張未使用的圖片，釋放 ${formatBytes(freedBytes)}`);
+        render();
+      }
+    } catch (_) {
+      setLoading(false);
+      showToast('清理失敗，請稍後再試', true);
     }
   }
 
@@ -2975,17 +3322,20 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     copyText,
     openLightbox,
     closeLightbox,
-    openShareSheet,
-    exportEquiplist,
+    openChecklistExportSheet,
+    exportChecklistZip,
     exportChecklistExcel,
-    exportStandaloneHtmlReport,
-    openImportGuide,
-    onImportFileSelected,
-    executeImport,
-    cleanupUnusedImages,
-    exportFullBackup,
-    onRestoreFileSelected,
-    executeRestore
+    exportChecklistHtmlReport,
+    openFolderExportSheet,
+    exportFolderZip,
+    exportFolderExcel,
+    exportAllDataZip,
+    exportAllDataExcel,
+    onImportArchiveSelected,
+    executeChecklistImport,
+    executeFolderImport,
+    executeFullRestore,
+    cleanupUnusedImages
   };
 })();
 
