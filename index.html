@@ -686,7 +686,7 @@
   </header>
 
   <!-- 隱藏但 iOS PWA 可直接透過 <label for="..."> 觸發的相機與檔案輸入框 -->
-  <input type="file" id="cameraInput" class="sr-file-input" accept="image/*" capture="environment" onchange="App.onCameraCaptured(event)" />
+  <input type="file" id="cameraInput" class="sr-file-input" accept="image/*" onchange="App.onCameraCaptured(event)" />
   <input type="file" id="galleryInput" class="sr-file-input" accept="image/*" onchange="App.onCameraCaptured(event)" />
   <input type="file" id="importArchiveInput" class="sr-file-input" accept=".zip,.equiplist,application/zip,application/octet-stream" onchange="App.onImportArchiveSelected(event)" />
 
