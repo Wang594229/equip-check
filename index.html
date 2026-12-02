@@ -1552,138 +1552,21 @@ const App = (() => {
         </button>
       `;
 
-      const folders = await DB.getAll('folders');
-      const checklists = await DB.getAll('checklists');
-      const hq = state.homeSearchQuery.trim().toLowerCase();
-
-      let homeHtml = `
+      mainEl.innerHTML = `
         <div class="search-box">
           <span class="search-icon">🔍</span>
-          <input type="search" class="search-input" id="homeSearchInput" placeholder="跨區搜尋設備（名稱、編號、地點、材料、備註）..." value="${escapeHtml(state.homeSearchQuery)}" oninput="App.onHomeSearchInput(this.value)" />
-          ${state.homeSearchQuery ? `<button class="search-clear" onclick="App.onHomeSearchInput('')">✕</button>` : ''}
+          <input type="search" class="search-input" id="homeSearchInput"
+            placeholder="跨區搜尋設備（名稱、編號、地點、材料、備註）..."
+            value="${escapeHtml(state.homeSearchQuery)}"
+            oncompositionstart="App.onImeStart()"
+            oncompositionend="App.onImeEndHome(this.value)"
+            oninput="App.onHomeSearchInput(this.value)" />
+          <button class="search-clear" id="homeSearchClear" style="display:${state.homeSearchQuery ? 'block' : 'none'};" onclick="App.clearHomeSearch()">✕</button>
         </div>
+        <div id="homeResultsContainer"></div>
       `;
 
-      if (hq) {
-        const allEqs = await DB.getAll('equipments');
-        const folderMap = new Map(folders.map(f => [f.id, f.name]));
-        const clMap = new Map(checklists.map(c => [c.id, c]));
-
-        // 支援多關鍵字空格拆分比對（相似設備模糊檢索）
-        const tokens = hq.split(/\s+/).filter(Boolean);
-        const matched = allEqs.filter(e => {
-          const haystack = `${e.code || ''} ${e.name || ''} ${e.location || ''} ${e.materials || ''} ${e.note || ''}`.toLowerCase();
-          return tokens.every(t => haystack.includes(t));
-        }).sort((a, b) => b.createdAt - a.createdAt);
-
-        const selectedInViewCount = matched.filter(e => state.selectedEqIds.has(e.id)).length;
-        const allSelected = matched.length > 0 && selectedInViewCount === matched.length;
-
-        homeHtml += `
-          <div class="search-toolbar">
-            <span>找到 <strong>${matched.length}</strong> 筆相似設備（已勾選 <strong>${state.selectedEqIds.size}</strong> 筆）</span>
-            <div>
-              ${matched.length > 0 ? `<button type="button" class="text-link-btn" onclick="App.toggleSelectAllMatched()">${allSelected ? '取消全選' : '全選結果'}</button>` : ''}
-              ${state.selectedEqIds.size > 0 ? `<button type="button" class="text-link-btn" style="color:var(--danger);" onclick="App.clearSelectedEquipments()">清除勾選</button>` : ''}
-            </div>
-          </div>
-        `;
-
-        if (matched.length === 0) {
-          homeHtml += `
-            <div class="empty-state">
-              <div class="empty-icon">🔎</div>
-              <div class="empty-title">找不到符合「${escapeHtml(state.homeSearchQuery)}」的設備</div>
-              <div>可嘗試輸入設備名稱、編號前綴、地點或材料關鍵字</div>
-            </div>
-          `;
-        } else {
-          for (const eq of matched) {
-            const isChecked = state.selectedEqIds.has(eq.id);
-            const cl = clMap.get(eq.checklistId);
-            const fName = cl ? (folderMap.get(cl.folderId) || '') : '';
-            const cName = cl ? cl.name : '';
-            const pathTag = [fName, cName].filter(Boolean).join(' / ');
-
-            let thumbHtml = `<div class="eq-thumb-placeholder">無照片</div>`;
-            if (eq.imageId) {
-              const imgRec = await DB.getById('images', eq.imageId);
-              if (imgRec && imgRec.thumbBlob) {
-                const url = createTrackedUrl(imgRec.thumbBlob);
-                thumbHtml = `<img class="eq-thumb" src="${url}" alt="" />`;
-              }
-            }
-
-            homeHtml += `
-              <div class="card ${isChecked ? 'selected' : ''}" onclick="App.toggleSelectEquipment('${eq.id}')">
-                <div class="eq-checkbox ${isChecked ? 'checked' : ''}">${isChecked ? '✓' : ''}</div>
-                ${thumbHtml}
-                <div class="card-body">
-                  <div>
-                    <span class="badge">${escapeHtml(eq.code)}</span>
-                    ${pathTag ? `<span class="sub-badge">${escapeHtml(pathTag)}</span>` : ''}
-                  </div>
-                  <div class="card-title">${escapeHtml(eq.name)}</div>
-                  <div class="card-meta">${eq.location ? '📍 ' + escapeHtml(eq.location) : (eq.materials ? '🔧 ' + escapeHtml(eq.materials) : '點擊勾選此設備')}</div>
-                </div>
-                <button class="icon-btn" title="檢視詳情" onclick="event.stopPropagation(); App.openEquipmentFromSearch('${eq.id}')">›</button>
-              </div>
-            `;
-          }
-        }
-
-        mainEl.innerHTML = homeHtml;
-
-        if (state.selectedEqIds.size > 0) {
-          bottomInner.innerHTML = `
-            <button type="button" class="btn btn-outline" style="flex:0.45;" onclick="App.clearSelectedEquipments()">取消 (${state.selectedEqIds.size})</button>
-            <button type="button" class="btn btn-primary" onclick="App.openSelectedExportSheet()">📤 匯出勾選設備（${state.selectedEqIds.size} 筆）</button>
-          `;
-        } else {
-          bottomInner.innerHTML = `
-            <button type="button" class="btn btn-outline" onclick="App.onHomeSearchInput('')">✕ 結束搜尋返回資料夾</button>
-          `;
-        }
-      } else {
-        folders.sort((a, b) => (a.order || 0) - (b.order || 0) || b.createdAt - a.createdAt);
-
-        if (folders.length === 0) {
-          homeHtml += `
-            <div class="empty-state">
-              <div class="empty-icon">📁</div>
-              <div class="empty-title">尚未建立任何資料夾</div>
-              <div>點擊下方「新增資料夾」建立廠區或系統分類<br>（例如：一廠製程區、配電盤巡檢）</div>
-            </div>
-          `;
-        } else {
-          homeHtml += folders.map(f => {
-            const count = checklists.filter(c => c.folderId === f.id).length;
-            return `
-              <div class="card" onclick="App.openFolder('${f.id}')">
-                <div class="folder-icon">📁</div>
-                <div class="card-body">
-                  <div class="card-title">${escapeHtml(f.name)}</div>
-                  <div class="card-meta">${count} 份清單</div>
-                </div>
-                <button class="icon-btn" onclick="event.stopPropagation(); App.openFolderOptions('${f.id}')" aria-label="資料夾選項">⋮</button>
-              </div>
-            `;
-          }).join('');
-        }
-
-        mainEl.innerHTML = homeHtml;
-
-        if (state.selectedEqIds.size > 0) {
-          bottomInner.innerHTML = `
-            <button type="button" class="btn btn-outline" style="flex:0.6;" onclick="App.openFolderForm()">＋ 資料夾</button>
-            <button type="button" class="btn btn-primary" onclick="App.openSelectedExportSheet()">📤 匯出已勾選（${state.selectedEqIds.size} 筆）</button>
-          `;
-        } else {
-          bottomInner.innerHTML = `
-            <button class="btn btn-primary" onclick="App.openFolderForm()">＋ 新增資料夾</button>
-          `;
-        }
-      }
+      await renderHomeResults();
     }
 
     else if (state.view === 'checklists') {
@@ -1746,60 +1629,21 @@ const App = (() => {
         </button>
       `;
 
-      let equipments = await DB.getByIndex('equipments', 'checklistId', checklist.id);
-      equipments.sort((a, b) => b.createdAt - a.createdAt);
-
-      const q = state.searchQuery.trim().toLowerCase();
-      if (q) {
-        equipments = equipments.filter(e =>
-          (e.name && e.name.toLowerCase().includes(q)) ||
-          (e.code && e.code.toLowerCase().includes(q)) ||
-          (e.location && e.location.toLowerCase().includes(q))
-        );
-      }
-
-      let html = `
+      mainEl.innerHTML = `
         <div class="search-box">
           <span class="search-icon">🔍</span>
-          <input type="search" class="search-input" id="eqSearchInput" placeholder="搜尋設備名稱、編號或地點..." value="${escapeHtml(state.searchQuery)}" oninput="App.onSearchInput(this.value)" />
-          ${state.searchQuery ? `<button class="search-clear" onclick="App.onSearchInput('')">✕</button>` : ''}
+          <input type="search" class="search-input" id="eqSearchInput"
+            placeholder="搜尋設備名稱、編號或地點..."
+            value="${escapeHtml(state.searchQuery)}"
+            oncompositionstart="App.onImeStart()"
+            oncompositionend="App.onImeEndEq(this.value)"
+            oninput="App.onSearchInput(this.value)" />
+          <button class="search-clear" id="eqSearchClear" style="display:${state.searchQuery ? 'block' : 'none'};" onclick="App.clearEqSearch()">✕</button>
         </div>
+        <div id="eqResultsContainer"></div>
       `;
 
-      if (equipments.length === 0) {
-        html += `
-          <div class="empty-state">
-            <div class="empty-icon">${q ? '🔎' : '📷'}</div>
-            <div class="empty-title">${q ? '找不到符合條件的設備' : '尚無設備紀錄'}</div>
-            <div>${q ? '請嘗試其他關鍵字' : '點擊下方「新增設備」直接開啟相機拍照建檔'}</div>
-          </div>
-        `;
-      } else {
-        for (const eq of equipments) {
-          let thumbHtml = `<div class="eq-thumb-placeholder">無照片</div>`;
-          if (eq.imageId) {
-            const imgRec = await DB.getById('images', eq.imageId);
-            if (imgRec && imgRec.thumbBlob) {
-              const url = createTrackedUrl(imgRec.thumbBlob);
-              thumbHtml = `<img class="eq-thumb" src="${url}" alt="" />`;
-            }
-          }
-          const isHighlight = state.highlightEqId === eq.id;
-          html += `
-            <div class="card ${isHighlight ? 'highlight' : ''}" id="eq-card-${eq.id}" onclick="App.openEquipmentDetail('${eq.id}')">
-              ${thumbHtml}
-              <div class="card-body">
-                <span class="badge">${escapeHtml(eq.code)}</span>
-                <div class="card-title">${escapeHtml(eq.name)}</div>
-                <div class="card-meta">${eq.location ? '📍 ' + escapeHtml(eq.location) : '未填寫地點'}</div>
-              </div>
-              <span style="color:#94A3B8;font-size:18px;">›</span>
-            </div>
-          `;
-        }
-      }
-
-      mainEl.innerHTML = html;
+      await renderEquipmentResults(checklist.id);
 
       if (state.highlightEqId) {
         const targetId = state.highlightEqId;
@@ -2446,14 +2290,105 @@ const App = (() => {
     }
   }
 
+  let isComposingIme = false;
+  let homeSearchTimer = null;
+  let eqSearchTimer = null;
+  let homeRenderToken = 0;
+  let eqRenderToken = 0;
+
+  function onImeStart() {
+    isComposingIme = true;
+  }
+
+  function onImeEndHome(val) {
+    isComposingIme = false;
+    onHomeSearchInput(val);
+  }
+
+  function onImeEndEq(val) {
+    isComposingIme = false;
+    onSearchInput(val);
+  }
+
+  async function renderEquipmentResults(checklistId) {
+    const container = document.getElementById('eqResultsContainer');
+    if (!container) return;
+    const myToken = ++eqRenderToken;
+
+    let equipments = await DB.getByIndex('equipments', 'checklistId', checklistId);
+    if (myToken !== eqRenderToken) return;
+    equipments.sort((a, b) => b.createdAt - a.createdAt);
+
+    const q = state.searchQuery.trim().toLowerCase();
+    if (q) {
+      const tokens = q.split(/\s+/).filter(Boolean);
+      equipments = equipments.filter(e => {
+        const hay = `${e.name || ''} ${e.code || ''} ${e.location || ''} ${e.materials || ''} ${e.note || ''}`.toLowerCase();
+        return tokens.every(t => hay.includes(t));
+      });
+    }
+
+    let html = '';
+    if (equipments.length === 0) {
+      html = `
+        <div class="empty-state">
+          <div class="empty-icon">${q ? '🔎' : '📷'}</div>
+          <div class="empty-title">${q ? '找不到符合條件的設備' : '尚無設備紀錄'}</div>
+          <div>${q ? '請嘗試其他關鍵字' : '點擊下方「新增設備」直接開啟相機拍照建檔'}</div>
+        </div>
+      `;
+    } else {
+      for (const eq of equipments) {
+        let thumbHtml = `<div class="eq-thumb-placeholder">無照片</div>`;
+        if (eq.imageId) {
+          const imgRec = await DB.getById('images', eq.imageId);
+          if (myToken !== eqRenderToken) return;
+          if (imgRec && imgRec.thumbBlob) {
+            const url = createTrackedUrl(imgRec.thumbBlob);
+            thumbHtml = `<img class="eq-thumb" src="${url}" alt="" />`;
+          }
+        }
+        const isHighlight = state.highlightEqId === eq.id;
+        html += `
+          <div class="card ${isHighlight ? 'highlight' : ''}" id="eq-card-${eq.id}" onclick="App.openEquipmentDetail('${eq.id}')">
+            ${thumbHtml}
+            <div class="card-body">
+              <span class="badge">${escapeHtml(eq.code)}</span>
+              <div class="card-title">${escapeHtml(eq.name)}</div>
+              <div class="card-meta">${eq.location ? '📍 ' + escapeHtml(eq.location) : '未填寫地點'}</div>
+            </div>
+            <span style="color:#94A3B8;font-size:18px;">›</span>
+          </div>
+        `;
+      }
+    }
+
+    if (myToken === eqRenderToken) {
+      container.innerHTML = html;
+    }
+  }
+
   function onSearchInput(val) {
     state.searchQuery = val;
-    render();
+    const clearBtn = document.getElementById('eqSearchClear');
+    if (clearBtn) clearBtn.style.display = val ? 'block' : 'none';
+    if (isComposingIme) return;
+    clearTimeout(eqSearchTimer);
+    eqSearchTimer = setTimeout(() => {
+      renderEquipmentResults(state.checklistId);
+    }, 120);
+  }
+
+  function clearEqSearch() {
+    state.searchQuery = '';
     const inp = document.getElementById('eqSearchInput');
     if (inp) {
+      inp.value = '';
       inp.focus();
-      inp.setSelectionRange(val.length, val.length);
     }
+    const clearBtn = document.getElementById('eqSearchClear');
+    if (clearBtn) clearBtn.style.display = 'none';
+    renderEquipmentResults(state.checklistId);
   }
 
   function openEquipmentDetail(eqId) {
@@ -3449,14 +3384,170 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
   // ==========================================================================
   // 12. 首頁全域搜尋與勾選設備匯出（支援 ZIP 含照片 / Excel 不含圖 / HTML 報告）
   // ==========================================================================
+  async function renderHomeResults() {
+    const container = document.getElementById('homeResultsContainer');
+    const bottomInner = document.getElementById('bottomBarInner');
+    if (!container) return;
+    const myToken = ++homeRenderToken;
+
+    const folders = await DB.getAll('folders');
+    const checklists = await DB.getAll('checklists');
+    if (myToken !== homeRenderToken) return;
+
+    const hq = state.homeSearchQuery.trim().toLowerCase();
+    let resultsHtml = '';
+
+    if (hq) {
+      const allEqs = await DB.getAll('equipments');
+      if (myToken !== homeRenderToken) return;
+
+      const folderMap = new Map(folders.map(f => [f.id, f.name]));
+      const clMap = new Map(checklists.map(c => [c.id, c]));
+
+      const tokens = hq.split(/\s+/).filter(Boolean);
+      const matched = allEqs.filter(e => {
+        const haystack = `${e.code || ''} ${e.name || ''} ${e.location || ''} ${e.materials || ''} ${e.note || ''}`.toLowerCase();
+        return tokens.every(t => haystack.includes(t));
+      }).sort((a, b) => b.createdAt - a.createdAt);
+
+      const selectedInViewCount = matched.filter(e => state.selectedEqIds.has(e.id)).length;
+      const allSelected = matched.length > 0 && selectedInViewCount === matched.length;
+
+      resultsHtml += `
+        <div class="search-toolbar">
+          <span>找到 <strong>${matched.length}</strong> 筆相似設備（已勾選 <strong>${state.selectedEqIds.size}</strong> 筆）</span>
+          <div>
+            ${matched.length > 0 ? `<button type="button" class="text-link-btn" onclick="App.toggleSelectAllMatched()">${allSelected ? '取消全選' : '全選結果'}</button>` : ''}
+            ${state.selectedEqIds.size > 0 ? `<button type="button" class="text-link-btn" style="color:var(--danger);" onclick="App.clearSelectedEquipments()">清除勾選</button>` : ''}
+          </div>
+        </div>
+      `;
+
+      if (matched.length === 0) {
+        resultsHtml += `
+          <div class="empty-state">
+            <div class="empty-icon">🔎</div>
+            <div class="empty-title">找不到符合「${escapeHtml(state.homeSearchQuery)}」的設備</div>
+            <div>可嘗試輸入設備名稱、編號前綴、地點或材料關鍵字</div>
+          </div>
+        `;
+      } else {
+        for (const eq of matched) {
+          const isChecked = state.selectedEqIds.has(eq.id);
+          const cl = clMap.get(eq.checklistId);
+          const fName = cl ? (folderMap.get(cl.folderId) || '') : '';
+          const cName = cl ? cl.name : '';
+          const pathTag = [fName, cName].filter(Boolean).join(' / ');
+
+          let thumbHtml = `<div class="eq-thumb-placeholder">無照片</div>`;
+          if (eq.imageId) {
+            const imgRec = await DB.getById('images', eq.imageId);
+            if (myToken !== homeRenderToken) return;
+            if (imgRec && imgRec.thumbBlob) {
+              const url = createTrackedUrl(imgRec.thumbBlob);
+              thumbHtml = `<img class="eq-thumb" src="${url}" alt="" />`;
+            }
+          }
+
+          resultsHtml += `
+            <div class="card ${isChecked ? 'selected' : ''}" onclick="App.toggleSelectEquipment('${eq.id}')">
+              <div class="eq-checkbox ${isChecked ? 'checked' : ''}">${isChecked ? '✓' : ''}</div>
+              ${thumbHtml}
+              <div class="card-body">
+                <div>
+                  <span class="badge">${escapeHtml(eq.code)}</span>
+                  ${pathTag ? `<span class="sub-badge">${escapeHtml(pathTag)}</span>` : ''}
+                </div>
+                <div class="card-title">${escapeHtml(eq.name)}</div>
+                <div class="card-meta">${eq.location ? '📍 ' + escapeHtml(eq.location) : (eq.materials ? '🔧 ' + escapeHtml(eq.materials) : '點擊勾選此設備')}</div>
+              </div>
+              <button class="icon-btn" title="檢視詳情" onclick="event.stopPropagation(); App.openEquipmentFromSearch('${eq.id}')">›</button>
+            </div>
+          `;
+        }
+      }
+
+      if (myToken !== homeRenderToken) return;
+      container.innerHTML = resultsHtml;
+
+      if (bottomInner) {
+        if (state.selectedEqIds.size > 0) {
+          bottomInner.innerHTML = `
+            <button type="button" class="btn btn-outline" style="flex:0.45;" onclick="App.clearSelectedEquipments()">取消 (${state.selectedEqIds.size})</button>
+            <button type="button" class="btn btn-primary" onclick="App.openSelectedExportSheet()">📤 匯出勾選設備（${state.selectedEqIds.size} 筆）</button>
+          `;
+        } else {
+          bottomInner.innerHTML = `
+            <button type="button" class="btn btn-outline" onclick="App.clearHomeSearch()">✕ 結束搜尋返回資料夾</button>
+          `;
+        }
+      }
+    } else {
+      folders.sort((a, b) => (a.order || 0) - (b.order || 0) || b.createdAt - a.createdAt);
+
+      if (folders.length === 0) {
+        resultsHtml += `
+          <div class="empty-state">
+            <div class="empty-icon">📁</div>
+            <div class="empty-title">尚未建立任何資料夾</div>
+            <div>點擊下方「新增資料夾」建立廠區或系統分類<br>（例如：一廠製程區、配電盤巡檢）</div>
+          </div>
+        `;
+      } else {
+        resultsHtml += folders.map(f => {
+          const count = checklists.filter(c => c.folderId === f.id).length;
+          return `
+            <div class="card" onclick="App.openFolder('${f.id}')">
+              <div class="folder-icon">📁</div>
+              <div class="card-body">
+                <div class="card-title">${escapeHtml(f.name)}</div>
+                <div class="card-meta">${count} 份清單</div>
+              </div>
+              <button class="icon-btn" onclick="event.stopPropagation(); App.openFolderOptions('${f.id}')" aria-label="資料夾選項">⋮</button>
+            </div>
+          `;
+        }).join('');
+      }
+
+      if (myToken !== homeRenderToken) return;
+      container.innerHTML = resultsHtml;
+
+      if (bottomInner) {
+        if (state.selectedEqIds.size > 0) {
+          bottomInner.innerHTML = `
+            <button type="button" class="btn btn-outline" style="flex:0.6;" onclick="App.openFolderForm()">＋ 資料夾</button>
+            <button type="button" class="btn btn-primary" onclick="App.openSelectedExportSheet()">📤 匯出已勾選（${state.selectedEqIds.size} 筆）</button>
+          `;
+        } else {
+          bottomInner.innerHTML = `
+            <button class="btn btn-primary" onclick="App.openFolderForm()">＋ 新增資料夾</button>
+          `;
+        }
+      }
+    }
+  }
+
   function onHomeSearchInput(val) {
     state.homeSearchQuery = val;
-    render();
+    const clearBtn = document.getElementById('homeSearchClear');
+    if (clearBtn) clearBtn.style.display = val ? 'block' : 'none';
+    if (isComposingIme) return;
+    clearTimeout(homeSearchTimer);
+    homeSearchTimer = setTimeout(() => {
+      renderHomeResults();
+    }, 120);
+  }
+
+  function clearHomeSearch() {
+    state.homeSearchQuery = '';
     const inp = document.getElementById('homeSearchInput');
-    if (inp && val !== '') {
+    if (inp) {
+      inp.value = '';
       inp.focus();
-      inp.setSelectionRange(val.length, val.length);
     }
+    const clearBtn = document.getElementById('homeSearchClear');
+    if (clearBtn) clearBtn.style.display = 'none';
+    renderHomeResults();
   }
 
   function toggleSelectEquipment(eqId) {
@@ -3465,7 +3556,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     } else {
       state.selectedEqIds.add(eqId);
     }
-    render();
+    renderHomeResults();
   }
 
   async function toggleSelectAllMatched() {
@@ -3483,12 +3574,12 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     } else {
       matched.forEach(e => state.selectedEqIds.add(e.id));
     }
-    render();
+    renderHomeResults();
   }
 
   function clearSelectedEquipments() {
     state.selectedEqIds.clear();
-    render();
+    renderHomeResults();
   }
 
   async function openEquipmentFromSearch(eqId) {
@@ -3769,6 +3860,11 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     executeFolderImport,
     executeFullRestore,
     cleanupUnusedImages,
+    onImeStart,
+    onImeEndHome,
+    onImeEndEq,
+    clearHomeSearch,
+    clearEqSearch,
     onHomeSearchInput,
     toggleSelectEquipment,
     toggleSelectAllMatched,
