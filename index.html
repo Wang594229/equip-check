@@ -1557,7 +1557,7 @@ const App = (() => {
           <span class="search-icon">🔍</span>
           <input type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
             class="search-input" id="homeSearchInput"
-            placeholder="跨區搜尋設備（名稱、編號、地點、材料、備註）..."
+            placeholder="跨區搜尋設備（名稱、編號、地點、材料）..."
             value="${escapeHtml(state.homeSearchQuery)}"
             oncompositionstart="App.onImeStart()"
             oncompositionend="App.onImeEndHome(event)"
@@ -1635,7 +1635,7 @@ const App = (() => {
           <span class="search-icon">🔍</span>
           <input type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
             class="search-input" id="eqSearchInput"
-            placeholder="搜尋設備名稱、編號或地點..."
+            placeholder="搜尋設備名稱、編號、地點或材料..."
             value="${escapeHtml(state.searchQuery)}"
             oncompositionstart="App.onImeStart()"
             oncompositionend="App.onImeEndEq(event)"
@@ -2335,7 +2335,7 @@ const App = (() => {
     if (q) {
       const tokens = q.split(/\s+/).filter(Boolean);
       equipments = equipments.filter(e => {
-        const hay = `${e.name || ''} ${e.code || ''} ${e.location || ''} ${e.materials || ''} ${e.note || ''}`.toLowerCase();
+        const hay = `${e.name || ''} ${e.code || ''} ${e.location || ''} ${e.materials || ''}`.toLowerCase();
         return tokens.every(t => hay.includes(t));
       });
     }
@@ -3419,7 +3419,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
 
       const tokens = hq.split(/\s+/).filter(Boolean);
       const matched = allEqs.filter(e => {
-        const haystack = `${e.code || ''} ${e.name || ''} ${e.location || ''} ${e.materials || ''} ${e.note || ''}`.toLowerCase();
+        const haystack = `${e.name || ''} ${e.code || ''} ${e.location || ''} ${e.materials || ''}`.toLowerCase();
         return tokens.every(t => haystack.includes(t));
       }).sort((a, b) => b.createdAt - a.createdAt);
 
@@ -3577,7 +3577,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     const allEqs = await DB.getAll('equipments');
     const tokens = hq.split(/\s+/).filter(Boolean);
     const matched = allEqs.filter(e => {
-      const haystack = `${e.code || ''} ${e.name || ''} ${e.location || ''} ${e.materials || ''} ${e.note || ''}`.toLowerCase();
+      const haystack = `${e.name || ''} ${e.code || ''} ${e.location || ''} ${e.materials || ''}`.toLowerCase();
       return tokens.every(t => haystack.includes(t));
     });
     const allSelected = matched.length > 0 && matched.every(e => state.selectedEqIds.has(e.id));
