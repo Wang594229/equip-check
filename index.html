@@ -667,6 +667,59 @@
       border-bottom: none;
       font-weight: 700;
     }
+
+    .eq-checkbox {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      border: 2px solid #94A3B8;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      background: #FFFFFF;
+      color: #FFFFFF;
+      font-size: 15px;
+      font-weight: 700;
+      transition: all 0.15s ease;
+    }
+    .eq-checkbox.checked {
+      background: var(--primary);
+      border-color: var(--primary);
+    }
+    .card.selected {
+      background-color: var(--primary-light);
+      border-color: var(--primary);
+    }
+    .search-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      padding: 6px 4px;
+      font-size: 14px;
+      color: var(--text-sub);
+    }
+    .text-link-btn {
+      background: transparent;
+      border: none;
+      color: var(--primary);
+      font-size: 14px;
+      font-weight: 600;
+      padding: 6px 8px;
+      cursor: pointer;
+    }
+    .sub-badge {
+      display: inline-block;
+      background: #F1F5F9;
+      color: #475569;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 5px;
+      margin-left: 4px;
+      margin-bottom: 4px;
+    }
   </style>
 </head>
 <body>
@@ -1333,6 +1386,8 @@ const App = (() => {
     checklistId: null,
     equipmentId: null,
     searchQuery: '',
+    homeSearchQuery: '',
+    selectedEqIds: new Set(),
     highlightEqId: null,
     activeObjectUrls: [],
     formMode: 'create',
@@ -1499,35 +1554,136 @@ const App = (() => {
 
       const folders = await DB.getAll('folders');
       const checklists = await DB.getAll('checklists');
-      folders.sort((a, b) => (a.order || 0) - (b.order || 0) || b.createdAt - a.createdAt);
+      const hq = state.homeSearchQuery.trim().toLowerCase();
 
-      if (folders.length === 0) {
-        mainEl.innerHTML = `
-          <div class="empty-state">
-            <div class="empty-icon">📁</div>
-            <div class="empty-title">尚未建立任何資料夾</div>
-            <div>點擊下方「新增資料夾」建立廠區或系統分類<br>（例如：一廠製程區、配電盤巡檢）</div>
+      let homeHtml = `
+        <div class="search-box">
+          <span class="search-icon">🔍</span>
+          <input type="search" class="search-input" id="homeSearchInput" placeholder="跨區搜尋設備（名稱、編號、地點、材料、備註）..." value="${escapeHtml(state.homeSearchQuery)}" oninput="App.onHomeSearchInput(this.value)" />
+          ${state.homeSearchQuery ? `<button class="search-clear" onclick="App.onHomeSearchInput('')">✕</button>` : ''}
+        </div>
+      `;
+
+      if (hq) {
+        const allEqs = await DB.getAll('equipments');
+        const folderMap = new Map(folders.map(f => [f.id, f.name]));
+        const clMap = new Map(checklists.map(c => [c.id, c]));
+
+        // 支援多關鍵字空格拆分比對（相似設備模糊檢索）
+        const tokens = hq.split(/\s+/).filter(Boolean);
+        const matched = allEqs.filter(e => {
+          const haystack = `${e.code || ''} ${e.name || ''} ${e.location || ''} ${e.materials || ''} ${e.note || ''}`.toLowerCase();
+          return tokens.every(t => haystack.includes(t));
+        }).sort((a, b) => b.createdAt - a.createdAt);
+
+        const selectedInViewCount = matched.filter(e => state.selectedEqIds.has(e.id)).length;
+        const allSelected = matched.length > 0 && selectedInViewCount === matched.length;
+
+        homeHtml += `
+          <div class="search-toolbar">
+            <span>找到 <strong>${matched.length}</strong> 筆相似設備（已勾選 <strong>${state.selectedEqIds.size}</strong> 筆）</span>
+            <div>
+              ${matched.length > 0 ? `<button type="button" class="text-link-btn" onclick="App.toggleSelectAllMatched()">${allSelected ? '取消全選' : '全選結果'}</button>` : ''}
+              ${state.selectedEqIds.size > 0 ? `<button type="button" class="text-link-btn" style="color:var(--danger);" onclick="App.clearSelectedEquipments()">清除勾選</button>` : ''}
+            </div>
           </div>
         `;
-      } else {
-        mainEl.innerHTML = folders.map(f => {
-          const count = checklists.filter(c => c.folderId === f.id).length;
-          return `
-            <div class="card" onclick="App.openFolder('${f.id}')">
-              <div class="folder-icon">📁</div>
-              <div class="card-body">
-                <div class="card-title">${escapeHtml(f.name)}</div>
-                <div class="card-meta">${count} 份清單</div>
-              </div>
-              <button class="icon-btn" onclick="event.stopPropagation(); App.openFolderOptions('${f.id}')" aria-label="資料夾選項">⋮</button>
+
+        if (matched.length === 0) {
+          homeHtml += `
+            <div class="empty-state">
+              <div class="empty-icon">🔎</div>
+              <div class="empty-title">找不到符合「${escapeHtml(state.homeSearchQuery)}」的設備</div>
+              <div>可嘗試輸入設備名稱、編號前綴、地點或材料關鍵字</div>
             </div>
           `;
-        }).join('');
-      }
+        } else {
+          for (const eq of matched) {
+            const isChecked = state.selectedEqIds.has(eq.id);
+            const cl = clMap.get(eq.checklistId);
+            const fName = cl ? (folderMap.get(cl.folderId) || '') : '';
+            const cName = cl ? cl.name : '';
+            const pathTag = [fName, cName].filter(Boolean).join(' / ');
 
-      bottomInner.innerHTML = `
-        <button class="btn btn-primary" onclick="App.openFolderForm()">＋ 新增資料夾</button>
-      `;
+            let thumbHtml = `<div class="eq-thumb-placeholder">無照片</div>`;
+            if (eq.imageId) {
+              const imgRec = await DB.getById('images', eq.imageId);
+              if (imgRec && imgRec.thumbBlob) {
+                const url = createTrackedUrl(imgRec.thumbBlob);
+                thumbHtml = `<img class="eq-thumb" src="${url}" alt="" />`;
+              }
+            }
+
+            homeHtml += `
+              <div class="card ${isChecked ? 'selected' : ''}" onclick="App.toggleSelectEquipment('${eq.id}')">
+                <div class="eq-checkbox ${isChecked ? 'checked' : ''}">${isChecked ? '✓' : ''}</div>
+                ${thumbHtml}
+                <div class="card-body">
+                  <div>
+                    <span class="badge">${escapeHtml(eq.code)}</span>
+                    ${pathTag ? `<span class="sub-badge">${escapeHtml(pathTag)}</span>` : ''}
+                  </div>
+                  <div class="card-title">${escapeHtml(eq.name)}</div>
+                  <div class="card-meta">${eq.location ? '📍 ' + escapeHtml(eq.location) : (eq.materials ? '🔧 ' + escapeHtml(eq.materials) : '點擊勾選此設備')}</div>
+                </div>
+                <button class="icon-btn" title="檢視詳情" onclick="event.stopPropagation(); App.openEquipmentFromSearch('${eq.id}')">›</button>
+              </div>
+            `;
+          }
+        }
+
+        mainEl.innerHTML = homeHtml;
+
+        if (state.selectedEqIds.size > 0) {
+          bottomInner.innerHTML = `
+            <button type="button" class="btn btn-outline" style="flex:0.45;" onclick="App.clearSelectedEquipments()">取消 (${state.selectedEqIds.size})</button>
+            <button type="button" class="btn btn-primary" onclick="App.openSelectedExportSheet()">📤 匯出勾選設備（${state.selectedEqIds.size} 筆）</button>
+          `;
+        } else {
+          bottomInner.innerHTML = `
+            <button type="button" class="btn btn-outline" onclick="App.onHomeSearchInput('')">✕ 結束搜尋返回資料夾</button>
+          `;
+        }
+      } else {
+        folders.sort((a, b) => (a.order || 0) - (b.order || 0) || b.createdAt - a.createdAt);
+
+        if (folders.length === 0) {
+          homeHtml += `
+            <div class="empty-state">
+              <div class="empty-icon">📁</div>
+              <div class="empty-title">尚未建立任何資料夾</div>
+              <div>點擊下方「新增資料夾」建立廠區或系統分類<br>（例如：一廠製程區、配電盤巡檢）</div>
+            </div>
+          `;
+        } else {
+          homeHtml += folders.map(f => {
+            const count = checklists.filter(c => c.folderId === f.id).length;
+            return `
+              <div class="card" onclick="App.openFolder('${f.id}')">
+                <div class="folder-icon">📁</div>
+                <div class="card-body">
+                  <div class="card-title">${escapeHtml(f.name)}</div>
+                  <div class="card-meta">${count} 份清單</div>
+                </div>
+                <button class="icon-btn" onclick="event.stopPropagation(); App.openFolderOptions('${f.id}')" aria-label="資料夾選項">⋮</button>
+              </div>
+            `;
+          }).join('');
+        }
+
+        mainEl.innerHTML = homeHtml;
+
+        if (state.selectedEqIds.size > 0) {
+          bottomInner.innerHTML = `
+            <button type="button" class="btn btn-outline" style="flex:0.6;" onclick="App.openFolderForm()">＋ 資料夾</button>
+            <button type="button" class="btn btn-primary" onclick="App.openSelectedExportSheet()">📤 匯出已勾選（${state.selectedEqIds.size} 筆）</button>
+          `;
+        } else {
+          bottomInner.innerHTML = `
+            <button class="btn btn-primary" onclick="App.openFolderForm()">＋ 新增資料夾</button>
+          `;
+        }
+      }
     }
 
     else if (state.view === 'checklists') {
@@ -1868,7 +2024,12 @@ const App = (() => {
       return render();
     }
     if (state.view === 'detail') {
-      state.view = 'equipments';
+      if (state.fromHomeSearch) {
+        state.fromHomeSearch = false;
+        state.view = 'folders';
+      } else {
+        state.view = 'equipments';
+      }
       return render();
     }
     if (state.view === 'equipments') {
@@ -3284,6 +3445,281 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     }
   }
 
+
+  // ==========================================================================
+  // 12. 首頁全域搜尋與勾選設備匯出（支援 ZIP 含照片 / Excel 不含圖 / HTML 報告）
+  // ==========================================================================
+  function onHomeSearchInput(val) {
+    state.homeSearchQuery = val;
+    render();
+    const inp = document.getElementById('homeSearchInput');
+    if (inp && val !== '') {
+      inp.focus();
+      inp.setSelectionRange(val.length, val.length);
+    }
+  }
+
+  function toggleSelectEquipment(eqId) {
+    if (state.selectedEqIds.has(eqId)) {
+      state.selectedEqIds.delete(eqId);
+    } else {
+      state.selectedEqIds.add(eqId);
+    }
+    render();
+  }
+
+  async function toggleSelectAllMatched() {
+    const hq = state.homeSearchQuery.trim().toLowerCase();
+    if (!hq) return;
+    const allEqs = await DB.getAll('equipments');
+    const tokens = hq.split(/\s+/).filter(Boolean);
+    const matched = allEqs.filter(e => {
+      const haystack = `${e.code || ''} ${e.name || ''} ${e.location || ''} ${e.materials || ''} ${e.note || ''}`.toLowerCase();
+      return tokens.every(t => haystack.includes(t));
+    });
+    const allSelected = matched.length > 0 && matched.every(e => state.selectedEqIds.has(e.id));
+    if (allSelected) {
+      matched.forEach(e => state.selectedEqIds.delete(e.id));
+    } else {
+      matched.forEach(e => state.selectedEqIds.add(e.id));
+    }
+    render();
+  }
+
+  function clearSelectedEquipments() {
+    state.selectedEqIds.clear();
+    render();
+  }
+
+  async function openEquipmentFromSearch(eqId) {
+    const eq = await DB.getById('equipments', eqId);
+    if (!eq) return;
+    state.checklistId = eq.checklistId;
+    state.equipmentId = eq.id;
+    state.fromHomeSearch = true;
+    state.view = 'detail';
+    render();
+  }
+
+  function openSelectedExportSheet() {
+    const count = state.selectedEqIds.size;
+    if (count === 0) {
+      showToast('請先勾選要匯出的設備', true);
+      return;
+    }
+    openModal(`
+      <div class="sheet-title">匯出已勾選的設備（共 ${count} 筆）</div>
+      <div style="font-size:14px;color:var(--text-sub);margin-bottom:14px;">
+        僅會匯出您目前勾選的 ${count} 筆設備資料：
+      </div>
+      <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportSelectedZip()">
+        📦 匯出勾選設備（.zip 含照片接力包）
+      </button>
+      <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportSelectedExcel()">
+        📊 匯出勾選設備 Excel（.xlsx 不含圖片）
+      </button>
+      <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportSelectedHtmlReport()">
+        📄 匯出勾選設備網頁報告（.html 免安裝檢視）
+      </button>
+      <button type="button" class="btn btn-outline" style="width:100%;" onclick="App.closeModal()">取消</button>
+    `);
+  }
+
+  async function getSelectedEquipmentsSorted() {
+    const allEqs = await DB.getAll('equipments');
+    const selected = allEqs.filter(e => state.selectedEqIds.has(e.id));
+    selected.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
+    return selected;
+  }
+
+  async function exportSelectedZip() {
+    closeModal();
+    setLoading(true, '正在打包勾選的設備與照片...');
+    try {
+      const eqs = await getSelectedEquipmentsSorted();
+      const encoder = new TextEncoder();
+      const zipEntries = [];
+      const exportEquipments = [];
+      const packedImageIds = new Set();
+
+      for (const eq of eqs) {
+        let photoFile = null;
+        let thumbFile = null;
+        if (eq.imageId) {
+          const imgRec = await DB.getById('images', eq.imageId);
+          if (imgRec && imgRec.photoBlob) {
+            photoFile = `photos/${eq.imageId}.jpg`;
+            if (!packedImageIds.has(photoFile)) {
+              packedImageIds.add(photoFile);
+              zipEntries.push({ name: photoFile, data: new Uint8Array(await imgRec.photoBlob.arrayBuffer()) });
+            }
+          }
+          if (imgRec && imgRec.thumbBlob) {
+            thumbFile = `thumbs/${eq.imageId}.jpg`;
+            if (!packedImageIds.has(thumbFile)) {
+              packedImageIds.add(thumbFile);
+              zipEntries.push({ name: thumbFile, data: new Uint8Array(await imgRec.thumbBlob.arrayBuffer()) });
+            }
+          }
+        }
+        exportEquipments.push({
+          code: eq.code,
+          name: eq.name,
+          location: eq.location || '',
+          materials: eq.materials || '',
+          note: eq.note || '',
+          photoFile,
+          thumbFile,
+          createdAt: eq.createdAt
+        });
+      }
+
+      const keywordTag = state.homeSearchQuery.trim() ? `_${safeFilename(state.homeSearchQuery.trim())}` : '';
+      const manifest = {
+        format: 'equiplist-web-v1',
+        exportedAt: Date.now(),
+        checklist: {
+          name: `篩選匯出${keywordTag}（${eqs.length}筆）`,
+          codePrefix: 'SEL',
+          nextSequence: eqs.length + 1
+        },
+        equipments: exportEquipments
+      };
+
+      zipEntries.push({ name: 'manifest.json', data: encoder.encode(JSON.stringify(manifest)) });
+      const zipBlob = MiniZip.createZip(zipEntries);
+      setLoading(false);
+      triggerDownloadOrShare(zipBlob, `勾選設備${keywordTag}_${eqs.length}筆_${todayTag()}.zip`, `勾選設備匯出（${eqs.length}筆）`);
+    } catch (_) {
+      setLoading(false);
+      showToast('打包勾選設備失敗，請確認儲存空間是否充足', true);
+    }
+  }
+
+  async function exportSelectedExcel() {
+    closeModal();
+    setLoading(true, '正在產生勾選設備 Excel 表格（不含圖片）...');
+    try {
+      const eqs = await getSelectedEquipmentsSorted();
+      const folders = await DB.getAll('folders');
+      const checklists = await DB.getAll('checklists');
+      const folderMap = new Map(folders.map(f => [f.id, f.name]));
+      const clMap = new Map(checklists.map(c => [c.id, c]));
+
+      const rows = [['所屬資料夾', '所屬清單', '設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間']];
+      for (const eq of eqs) {
+        const cl = clMap.get(eq.checklistId);
+        const fName = cl ? (folderMap.get(cl.folderId) || '未分類') : '未分類';
+        const cName = cl ? cl.name : '未分類';
+        rows.push([
+          fName,
+          cName,
+          eq.code || '',
+          eq.name || '',
+          eq.location || '',
+          eq.materials || '',
+          eq.note || '',
+          formatDate(eq.createdAt)
+        ]);
+      }
+
+      const keywordTag = state.homeSearchQuery.trim() ? `_${safeFilename(state.homeSearchQuery.trim())}` : '';
+      const xlsxBlob = MiniXlsx.createWorkbookBlob([{ name: '勾選設備清單', rows }]);
+      setLoading(false);
+      triggerDownloadOrShare(xlsxBlob, `勾選設備${keywordTag}_${eqs.length}筆_${todayTag()}.xlsx`, `勾選設備 Excel`);
+    } catch (_) {
+      setLoading(false);
+      showToast('產生 Excel 失敗，請稍後再試', true);
+    }
+  }
+
+  async function exportSelectedHtmlReport() {
+    closeModal();
+    setLoading(true, '正在生成勾選設備網頁看圖報告...');
+    try {
+      const eqs = await getSelectedEquipmentsSorted();
+      const folders = await DB.getAll('folders');
+      const checklists = await DB.getAll('checklists');
+      const folderMap = new Map(folders.map(f => [f.id, f.name]));
+      const clMap = new Map(checklists.map(c => [c.id, c]));
+
+      const cardsHtml = [];
+      for (const eq of eqs) {
+        const cl = clMap.get(eq.checklistId);
+        const fName = cl ? (folderMap.get(cl.folderId) || '') : '';
+        const cName = cl ? cl.name : '';
+        const sourceTag = [fName, cName].filter(Boolean).join(' / ');
+
+        let imgBlock = '';
+        if (eq.imageId) {
+          const imgRec = await DB.getById('images', eq.imageId);
+          const blobToUse = imgRec ? (imgRec.reportBlob || imgRec.photoBlob) : null;
+          if (blobToUse) {
+            const dataUrl = await ImageProcessor.blobToDataURL(blobToUse);
+            imgBlock = `
+              <details class="img-details">
+                <summary>
+                  <img src="${dataUrl}" class="photo" alt="設備照片" />
+                  <span class="tap-tip">點擊展開 / 收合大圖</span>
+                </summary>
+                <div class="full-img-wrap">
+                  <img src="${dataUrl}" class="full-photo" alt="設備大圖" />
+                </div>
+              </details>
+            `;
+          }
+        }
+        cardsHtml.push(`
+          <div class="card">
+            ${imgBlock}
+            <div class="info">
+              <span class="badge">${escapeHtml(eq.code)}</span>
+              ${sourceTag ? `<span class="sub-badge">${escapeHtml(sourceTag)}</span>` : ''}
+              <h3>${escapeHtml(eq.name)}</h3>
+              <p><strong>地點：</strong>${escapeHtml(eq.location || '—')}</p>
+              <p><strong>材料：</strong>${escapeHtml(eq.materials || '—')}</p>
+              <p><strong>備註：</strong>${escapeHtml(eq.note || '—')}</p>
+              <p class="time">建檔時間：${formatDate(eq.createdAt)}</p>
+            </div>
+          </div>
+        `);
+      }
+
+      const reportHtml = `<!DOCTYPE html><html lang="zh-TW"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>勾選設備巡檢報告（共 ${eqs.length} 筆）</title>
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Noto Sans TC",sans-serif;background:#F8FAFC;color:#0F172A;margin:0;padding:14px;}
+.wrap{max-width:720px;margin:0 auto;}
+header{background:#1B365D;color:#fff;padding:16px;border-radius:12px;margin-bottom:14px;}
+header h1{margin:0 0 4px 0;font-size:20px;}
+header p{margin:0;font-size:13px;opacity:0.85;}
+.card{background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:14px;margin-bottom:12px;}
+.img-details summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:12px;margin-bottom:10px;}
+.img-details summary::-webkit-details-marker{display:none;}
+.photo{width:96px;height:96px;object-fit:cover;border-radius:8px;background:#F1F5F9;border:1px solid #CBD5E1;}
+.tap-tip{font-size:13px;color:#1B365D;background:#EBF1F8;padding:6px 10px;border-radius:8px;font-weight:600;}
+.full-img-wrap{margin-top:8px;margin-bottom:12px;text-align:center;background:#0F172A;border-radius:8px;padding:6px;}
+.full-photo{max-width:100%;height:auto;border-radius:4px;}
+.badge{display:inline-block;background:#EBF1F8;color:#1B365D;font-weight:700;font-size:12px;padding:3px 8px;border-radius:6px;}
+.sub-badge{display:inline-block;background:#F1F5F9;color:#475569;font-weight:600;font-size:11px;padding:3px 7px;border-radius:5px;margin-left:4px;}
+h3{margin:6px 0;font-size:17px;}
+p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
+.time{font-size:12px;color:#64748B;margin-top:8px;}
+</style></head><body><div class="wrap">
+<header><h1>勾選設備巡檢報告</h1><p>共 ${eqs.length} 筆設備 ・ 匯出時間：${formatDate(Date.now())}</p></header>
+<div id="list">${cardsHtml.join('')}</div>
+</div></body></html>`;
+
+      const keywordTag = state.homeSearchQuery.trim() ? `_${safeFilename(state.homeSearchQuery.trim())}` : '';
+      const htmlBlob = new Blob([reportHtml], { type: 'text/html;charset=utf-8' });
+      setLoading(false);
+      triggerDownloadOrShare(htmlBlob, `勾選設備${keywordTag}_${eqs.length}筆_${todayTag()}.html`, `勾選設備巡檢報告`);
+    } catch (_) {
+      setLoading(false);
+      showToast('產生網頁報告失敗，請稍後再試', true);
+    }
+  }
+
   return {
     init,
     goBack,
@@ -3332,7 +3768,16 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     executeChecklistImport,
     executeFolderImport,
     executeFullRestore,
-    cleanupUnusedImages
+    cleanupUnusedImages,
+    onHomeSearchInput,
+    toggleSelectEquipment,
+    toggleSelectAllMatched,
+    clearSelectedEquipments,
+    openEquipmentFromSearch,
+    openSelectedExportSheet,
+    exportSelectedZip,
+    exportSelectedExcel,
+    exportSelectedHtmlReport
   };
 })();
 
