@@ -720,6 +720,94 @@
       margin-left: 4px;
       margin-bottom: 4px;
     }
+
+    .photo-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .photo-grid-item {
+      position: relative;
+      aspect-ratio: 1 / 1;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: #F1F5F9;
+    }
+    .photo-grid-item img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .photo-remove-btn {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: rgba(15, 23, 42, 0.78);
+      color: #FFFFFF;
+      border: none;
+      font-size: 14px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .photo-index-tag {
+      position: absolute;
+      bottom: 4px;
+      left: 4px;
+      background: rgba(15, 23, 42, 0.72);
+      color: #FFFFFF;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+    .thumb-wrap {
+      position: relative;
+      width: 68px;
+      height: 68px;
+      flex-shrink: 0;
+    }
+    .thumb-count-badge {
+      position: absolute;
+      bottom: 3px;
+      right: 3px;
+      background: rgba(15, 23, 42, 0.8);
+      color: #FFFFFF;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    .detail-gallery-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .detail-gallery-thumb {
+      aspect-ratio: 1 / 1;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 2px solid transparent;
+      cursor: pointer;
+      position: relative;
+    }
+    .detail-gallery-thumb.active {
+      border-color: var(--primary);
+    }
+    .detail-gallery-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
   </style>
 </head>
 <body>
@@ -739,8 +827,8 @@
   </header>
 
   <!-- 隱藏但 iOS PWA 可直接透過 <label for="..."> 觸發的相機與檔案輸入框 -->
-  <input type="file" id="cameraInput" class="sr-file-input" accept="image/*" onchange="App.onCameraCaptured(event)" />
-  <input type="file" id="galleryInput" class="sr-file-input" accept="image/*" onchange="App.onCameraCaptured(event)" />
+  <input type="file" id="cameraInput" class="sr-file-input" accept="image/*" multiple onchange="App.onCameraCaptured(event)" />
+  <input type="file" id="galleryInput" class="sr-file-input" accept="image/*" multiple onchange="App.onCameraCaptured(event)" />
   <input type="file" id="importArchiveInput" class="sr-file-input" accept=".zip,.equiplist,application/zip,application/octet-stream" onchange="App.onImportArchiveSelected(event)" />
 
   <!-- 主畫面容器 -->
@@ -1123,7 +1211,12 @@ const MiniXlsx = (() => {
     return candidate;
   }
 
-  // sheets: Array<{ name: string, rows: Array<Array<string>> }>
+  // sheets: Array<{
+  //   name: string,
+  //   rows: Array<Array<string>>,
+  //   comments?: Array<{ row: number, col: number, jpegBytes: Uint8Array, width?: number, height?: number }>
+  // }>
+  // Note: row & col in `comments` are 0-based indices!
   function createWorkbookBlob(sheets) {
     const encoder = new TextEncoder();
     const sharedStrings = [];
@@ -1139,13 +1232,18 @@ const MiniXlsx = (() => {
     }
 
     const usedSheetNames = new Set();
-    const normalizedSheets = (sheets.length > 0 ? sheets : [{ name: '空白清單', rows: [['無資料']] }]).map((sh, i) => ({
+    const normalizedSheets = (sheets.length > 0 ? sheets : [{ name: '空白清單', rows: [['無資料']], comments: [] }]).map((sh, i) => ({
       id: i + 1,
       name: sanitizeSheetName(sh.name, usedSheetNames),
-      rows: sh.rows
+      rows: sh.rows,
+      comments: Array.isArray(sh.comments) ? sh.comments : []
     }));
 
     const zipEntries = [];
+    let hasAnyJpg = false;
+    let hasAnyVml = false;
+    let globalMediaCounter = 1;
+
     const overrideTypes = [
       `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>`,
       `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>`,
@@ -1155,6 +1253,7 @@ const MiniXlsx = (() => {
     const workbookRelsXml = [];
 
     for (const sh of normalizedSheets) {
+      const hasComments = sh.comments.length > 0;
       let sheetRowsXml = '';
       sh.rows.forEach((row, rIdx) => {
         const rNum = rIdx + 1;
@@ -1168,17 +1267,18 @@ const MiniXlsx = (() => {
         sheetRowsXml += `<row r="${rNum}">${cellsXml}</row>`;
       });
 
+      const maxCols = sh.rows.reduce((m, r) => Math.max(m, r.length), 6);
+      let colsXml = '';
+      for (let c = 1; c <= maxCols; c++) {
+        const w = c <= 5 ? 22 : 28;
+        colsXml += `<col min="${c}" max="${c}" width="${w}" customWidth="1"/>`;
+      }
+
       const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <cols>
-    <col min="1" max="1" width="16" customWidth="1"/>
-    <col min="2" max="2" width="24" customWidth="1"/>
-    <col min="3" max="3" width="22" customWidth="1"/>
-    <col min="4" max="4" width="24" customWidth="1"/>
-    <col min="5" max="5" width="36" customWidth="1"/>
-    <col min="6" max="6" width="20" customWidth="1"/>
-  </cols>
-  <sheetData>${sheetRowsXml}</sheetData>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <cols>${colsXml}</cols>
+  <sheetData>${sheetRowsXml}</sheetData>${hasComments ? `
+  <legacyDrawing r:id="rId1"/>` : ''}
 </worksheet>`;
 
       zipEntries.push({
@@ -1195,6 +1295,100 @@ const MiniXlsx = (() => {
       workbookRelsXml.push(
         `<Relationship Id="rId${sh.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${sh.id}.xml"/>`
       );
+
+      if (hasComments) {
+        hasAnyVml = true;
+        hasAnyJpg = true;
+
+        // 1. sheet{id}.xml.rels -> vmlDrawing{id}.vml + comments{id}.xml
+        const sheetRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing" Target="../drawings/vmlDrawing${sh.id}.vml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments${sh.id}.xml"/>
+</Relationships>`;
+        zipEntries.push({
+          name: `xl/worksheets/_rels/sheet${sh.id}.xml.rels`,
+          data: encoder.encode(sheetRelsXml)
+        });
+
+        // 2. comments{id}.xml
+        const commentItemsXml = sh.comments.map(cm => {
+          const ref = `${colLetters(cm.col)}${cm.row + 1}`;
+          return `<comment ref="${ref}" authorId="0"><text><r><t xml:space="preserve"></t></r></text></comment>`;
+        }).join('');
+
+        const commentsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <authors><author>設備巡檢</author></authors>
+  <commentList>${commentItemsXml}</commentList>
+</comments>`;
+        zipEntries.push({
+          name: `xl/comments${sh.id}.xml`,
+          data: encoder.encode(commentsXml)
+        });
+        overrideTypes.push(
+          `<Override PartName="/xl/comments${sh.id}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml"/>`
+        );
+
+        // 3. vmlDrawing{id}.vml + vmlDrawing{id}.vml.rels + media/imageX.jpg
+        const vmlRels = [];
+        const vmlShapes = [];
+
+        sh.comments.forEach((cm, idx) => {
+          const relId = `rId${idx + 1}`;
+          const mediaName = `image${globalMediaCounter++}.jpg`;
+          zipEntries.push({
+            name: `xl/media/${mediaName}`,
+            data: cm.jpegBytes
+          });
+          vmlRels.push(
+            `<Relationship Id="${relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${mediaName}"/>`
+          );
+
+          const wPt = cm.width || 260;
+          const hPt = cm.height || 195;
+          const shapeId = `_x0000_s${1025 + idx}`;
+          vmlShapes.push(`<v:shape id="${shapeId}" type="#_x0000_t202" style="position:absolute;margin-left:60pt;margin-top:10pt;width:${wPt}pt;height:${hPt}pt;z-index:${idx + 1};visibility:hidden" fillcolor="#ffffe1" o:insetmode="auto">
+  <v:fill o:relid="${relId}" o:title="photo" recolor="t" type="frame"/>
+  <v:shadow on="t" color="black" obscured="t"/>
+  <v:path o:connecttype="none"/>
+  <v:textbox style="mso-direction-alt:auto"><div style="text-align:left"></div></v:textbox>
+  <x:ClientData ObjectType="Note">
+    <x:MoveWithCells/>
+    <x:SizeWithCells/>
+    <x:Anchor>${cm.col + 1}, 15, ${cm.row}, 10, ${cm.col + 5}, 15, ${cm.row + 13}, 10</x:Anchor>
+    <x:AutoFill>False</x:AutoFill>
+    <x:Row>${cm.row}</x:Row>
+    <x:Column>${cm.col}</x:Column>
+  </x:ClientData>
+</v:shape>`);
+        });
+
+        const vmlXml = `<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">
+  <o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="1"/></o:shapelayout>
+  <v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe">
+    <v:stroke joinstyle="miter"/>
+    <v:path gradientshapeok="t" o:connecttype="rect"/>
+  </v:shapetype>
+  ${vmlShapes.join('
+  ')}
+</xml>`;
+
+        zipEntries.push({
+          name: `xl/drawings/vmlDrawing${sh.id}.vml`,
+          data: encoder.encode(vmlXml)
+        });
+
+        const vmlRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  ${vmlRels.join('
+  ')}
+</Relationships>`;
+        zipEntries.push({
+          name: `xl/drawings/_rels/vmlDrawing${sh.id}.vml.rels`,
+          data: encoder.encode(vmlRelsXml)
+        });
+      }
     }
 
     const stylesRelId = normalizedSheets.length + 1;
@@ -1207,8 +1401,11 @@ const MiniXlsx = (() => {
     const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
-  ${overrideTypes.join('\n  ')}
+  <Default Extension="xml" ContentType="application/xml"/>${hasAnyVml ? '
+  <Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>' : ''}${hasAnyJpg ? '
+  <Default Extension="jpg" ContentType="image/jpeg"/>' : ''}
+  ${overrideTypes.join('
+  ')}
 </Types>`;
 
     const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -1219,13 +1416,15 @@ const MiniXlsx = (() => {
     const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
-    ${workbookSheetsXml.join('\n    ')}
+    ${workbookSheetsXml.join('
+    ')}
   </sheets>
 </workbook>`;
 
     const wbRelsFullXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  ${workbookRelsXml.join('\n  ')}
+  ${workbookRelsXml.join('
+  ')}
 </Relationships>`;
 
     const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -1392,7 +1591,7 @@ const App = (() => {
     activeObjectUrls: [],
     formMode: 'create',
     formData: {
-      imageId: null,
+      imageIds: [],
       code: '',
       name: '',
       location: '',
@@ -1401,6 +1600,65 @@ const App = (() => {
     },
     formDirty: false
   };
+
+  function getEqImageIds(eq) {
+    if (!eq) return [];
+    if (Array.isArray(eq.imageIds) && eq.imageIds.length > 0) return eq.imageIds.filter(Boolean);
+    if (eq.imageId) return [eq.imageId];
+    return [];
+  }
+
+  // Helper: build an Excel sheet with hidden click/hover photo comments for multiple photos per row
+  async function buildExcelSheetWithHiddenPhotos(sheetName, baseHeaders, items, rowBuilder) {
+    let maxPhotos = 0;
+    const resolvedItemImages = [];
+    for (const item of items) {
+      const ids = getEqImageIds(item);
+      const validBlobs = [];
+      for (const id of ids) {
+        const imgRec = await DB.getById('images', id);
+        const blobToUse = imgRec ? (imgRec.reportBlob || imgRec.photoBlob) : null;
+        if (blobToUse) validBlobs.push(blobToUse);
+      }
+      if (validBlobs.length > maxPhotos) maxPhotos = validBlobs.length;
+      resolvedItemImages.push(validBlobs);
+    }
+
+    const headerRow = [...baseHeaders];
+    for (let p = 1; p <= maxPhotos; p++) {
+      headerRow.push(`照片 ${p}（點開附註看圖）`);
+    }
+
+    const rows = [headerRow];
+    const comments = [];
+    const baseColCount = baseHeaders.length;
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const baseCols = rowBuilder(item);
+      const blobs = resolvedItemImages[i];
+      const rowIndex0 = i + 1; // row 0 is header
+
+      for (let p = 0; p < maxPhotos; p++) {
+        if (p < blobs.length) {
+          baseCols.push(`📷 照片 ${p + 1}（點開附註檢視）`);
+          const jpegBytes = new Uint8Array(await blobs[p].arrayBuffer());
+          comments.push({
+            row: rowIndex0,
+            col: baseColCount + p,
+            jpegBytes,
+            width: 260,
+            height: 195
+          });
+        } else {
+          baseCols.push('');
+        }
+      }
+      rows.push(baseCols);
+    }
+
+    return { name: sheetName, rows, comments };
+  }
 
   function uuid() {
     return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
@@ -1682,24 +1940,38 @@ const App = (() => {
       if (camInp) camInp.value = '';
       if (galInp) galInp.value = '';
 
-      let photoPreviewHtml = `<div class="form-photo-preview" style="display:flex;align-items:center;justify-content:center;color:#64748B;font-size:12px;">無照片</div>`;
-      if (state.formData.imageId) {
-        const imgRec = await DB.getById('images', state.formData.imageId);
-        if (imgRec && (imgRec.thumbBlob || imgRec.photoBlob)) {
-          const url = createTrackedUrl(imgRec.thumbBlob || imgRec.photoBlob);
-          photoPreviewHtml = `<img class="form-photo-preview" src="${url}" alt="設備照片" />`;
+      const currentImgIds = Array.isArray(state.formData.imageIds) ? state.formData.imageIds : [];
+      let photoGridHtml = '';
+      if (currentImgIds.length > 0) {
+        const itemsHtml = [];
+        for (let idx = 0; idx < currentImgIds.length; idx++) {
+          const imgId = currentImgIds[idx];
+          const imgRec = await DB.getById('images', imgId);
+          if (imgRec && (imgRec.thumbBlob || imgRec.photoBlob)) {
+            const url = createTrackedUrl(imgRec.thumbBlob || imgRec.photoBlob);
+            itemsHtml.push(`
+              <div class="photo-grid-item">
+                <img src="${url}" alt="設備照片 ${idx + 1}" />
+                <span class="photo-index-tag">#${idx + 1}</span>
+                <button type="button" class="photo-remove-btn" aria-label="移除照片" onclick="App.removeFormPhoto(${idx})">✕</button>
+              </div>
+            `);
+          }
+        }
+        if (itemsHtml.length > 0) {
+          photoGridHtml = `<div class="photo-grid">${itemsHtml.join('')}</div>`;
         }
       }
 
       mainEl.innerHTML = `
-        <div class="form-photo-box">
-          ${photoPreviewHtml}
-          <div style="flex:1;">
-            <div style="font-weight:600;font-size:15px;margin-bottom:6px;">現場設備照片</div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <label for="cameraInput" class="btn btn-outline" style="min-height:42px;font-size:14px;padding:0 12px;" role="button">📷 重拍照片</label>
-              <label for="galleryInput" class="btn btn-outline" style="min-height:42px;font-size:14px;padding:0 12px;" role="button">🖼️ 選相簿</label>
-            </div>
+        <div class="form-photo-box" style="display:block;">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+            <div style="font-weight:600;font-size:15px;">現場設備照片（已選 <strong>${currentImgIds.length}</strong> 張，可放多張）</div>
+          </div>
+          ${photoGridHtml}
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <label for="cameraInput" class="btn btn-outline" style="min-height:44px;font-size:14px;padding:0 12px;" role="button">📷 拍照新增</label>
+            <label for="galleryInput" class="btn btn-outline" style="min-height:44px;font-size:14px;padding:0 12px;" role="button">🖼️ 從相簿新增（可多選）</label>
           </div>
         </div>
 
@@ -1751,15 +2023,36 @@ const App = (() => {
       `;
 
       let bigPhotoHtml = '';
-      if (eq.imageId) {
-        const imgRec = await DB.getById('images', eq.imageId);
-        if (imgRec && imgRec.photoBlob) {
-          const url = createTrackedUrl(imgRec.photoBlob);
+      const eqImgIds = getEqImageIds(eq);
+      if (eqImgIds.length > 0) {
+        const resolvedUrls = [];
+        for (const id of eqImgIds) {
+          const imgRec = await DB.getById('images', id);
+          if (imgRec && (imgRec.photoBlob || imgRec.thumbBlob)) {
+            resolvedUrls.push({
+              fullUrl: createTrackedUrl(imgRec.photoBlob || imgRec.thumbBlob),
+              thumbUrl: createTrackedUrl(imgRec.thumbBlob || imgRec.photoBlob)
+            });
+          }
+        }
+        if (resolvedUrls.length > 0) {
+          const activeIdx = Math.min(state.detailPhotoIndex || 0, resolvedUrls.length - 1);
+          const activeItem = resolvedUrls[activeIdx];
+          const stripHtml = resolvedUrls.length > 1
+            ? `<div class="detail-gallery-strip">${resolvedUrls.map((u, i) => `
+                <div class="detail-gallery-thumb ${i === activeIdx ? 'active' : ''}" onclick="App.selectDetailPhoto(${i})">
+                  <img src="${u.thumbUrl}" alt="照片 ${i + 1}" />
+                  <span class="photo-index-tag">#${i + 1}</span>
+                </div>
+              `).join('')}</div>`
+            : '';
+
           bigPhotoHtml = `
-            <div class="detail-photo-wrap" onclick="App.openLightbox('${url}', '${escapeHtml(eq.code)} ${escapeHtml(eq.name)}')">
-              <img src="${url}" alt="設備大圖" />
-              <span class="zoom-badge">🔍 點擊全螢幕雙指縮放</span>
+            <div class="detail-photo-wrap" onclick="App.openLightbox('${activeItem.fullUrl}', '${escapeHtml(eq.code)} ${escapeHtml(eq.name)}（${activeIdx + 1}/${resolvedUrls.length}）')">
+              <img src="${activeItem.fullUrl}" alt="設備大圖" />
+              <span class="zoom-badge">🔍 點擊全螢幕縮放（${activeIdx + 1}/${resolvedUrls.length} 張）</span>
             </div>
+            ${stripHtml}
           `;
         }
       }
@@ -1814,8 +2107,8 @@ const App = (() => {
       const drafts = await DB.getAll('drafts');
 
       const referencedIds = new Set();
-      equipments.forEach(e => { if (e.imageId) referencedIds.add(e.imageId); });
-      drafts.forEach(d => { if (d.imageId) referencedIds.add(d.imageId); });
+      equipments.forEach(e => getEqImageIds(e).forEach(id => referencedIds.add(id)));
+      drafts.forEach(d => getEqImageIds(d).forEach(id => referencedIds.add(id)));
 
       let totalMediaBytes = 0;
       let unusedImageCount = 0;
@@ -1839,7 +2132,7 @@ const App = (() => {
             可將手機上所有資料夾、清單與設備紀錄一次完整匯出（支持全機 ZIP 備份或全機 Excel 總表）。
           </div>
           <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataZip()">📦 匯出手機上全部資料（.zip 含照片完整備份）</button>
-          <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataExcel()">📊 匯出手機上全部資料（.xlsx Excel 總表，不含圖片）</button>
+          <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataExcel()">📊 匯出手機上全部資料（.xlsx Excel 總表，含點開附註看圖）</button>
           <label for="importArchiveInput" class="btn btn-outline" style="width:100%;" role="button">📥 匯入 / 還原檔案（清單 / 資料夾 / 全機備份）</label>
         </div>
 
@@ -1856,7 +2149,7 @@ const App = (() => {
 
   async function goBack() {
     if (state.view === 'form') {
-      if (state.formMode === 'create' && (state.formDirty || state.formData.imageId)) {
+      if (state.formMode === 'create' && (state.formDirty || (state.formData.imageIds && state.formData.imageIds.length > 0))) {
         openModal(`
           <div class="sheet-title">尚未儲存設備資料</div>
           <div style="color:var(--text-sub);margin-bottom:16px;font-size:15px;">您剛才拍攝的照片或填寫的內容尚未儲存，請問要如何處理？</div>
@@ -1901,7 +2194,7 @@ const App = (() => {
     openModal(`
       <div class="sheet-title">全部資料管理</div>
       <button type="button" class="sheet-item" onclick="App.closeModal(); App.exportAllDataZip()">📦 匯出手機上全部資料（.zip 含照片）</button>
-      <button type="button" class="sheet-item" onclick="App.closeModal(); App.exportAllDataExcel()">📊 匯出手機上全部資料（.xlsx Excel，不含圖片）</button>
+      <button type="button" class="sheet-item" onclick="App.closeModal(); App.exportAllDataExcel()">📊 匯出手機上全部資料（.xlsx Excel，含點開附註看圖）</button>
       <label for="importArchiveInput" class="sheet-item" onclick="App.closeModal()" role="button">📥 匯入檔案（清單 / 資料夾 / 全機備份）</label>
       <button type="button" class="sheet-item" onclick="App.closeModal(); App.openSettings()">⚙️ 儲存空間統計與清理圖片</button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-top:12px;" onclick="App.closeModal()">關閉</button>
@@ -1990,7 +2283,7 @@ const App = (() => {
     for (const c of checklists) {
       const eqs = await DB.getByIndex('equipments', 'checklistId', c.id);
       for (const e of eqs) {
-        if (e.imageId) await DB.remove('images', e.imageId);
+        for (const id of getEqImageIds(e)) await DB.remove('images', id);
         await DB.remove('equipments', e.id);
       }
       await DB.remove('drafts', c.id);
@@ -2089,7 +2382,7 @@ const App = (() => {
   async function deleteChecklist(checklistId) {
     const eqs = await DB.getByIndex('equipments', 'checklistId', checklistId);
     for (const e of eqs) {
-      if (e.imageId) await DB.remove('images', e.imageId);
+      for (const id of getEqImageIds(e)) await DB.remove('images', id);
       await DB.remove('equipments', e.id);
     }
     await DB.remove('drafts', checklistId);
@@ -2121,7 +2414,7 @@ const App = (() => {
     if (!draft) return render();
     state.formMode = 'create';
     state.formData = {
-      imageId: draft.imageId || null,
+      imageIds: getEqImageIds(draft),
       code: draft.code || '',
       name: draft.name || '',
       location: draft.location || '',
@@ -2135,42 +2428,45 @@ const App = (() => {
 
   async function discardDraftOnly() {
     const draft = await DB.getById('drafts', state.checklistId);
-    if (draft && draft.imageId) {
-      await DB.remove('images', draft.imageId);
-    }
+    if (draft) { for (const id of getEqImageIds(draft)) await DB.remove('images', id); }
     await DB.remove('drafts', state.checklistId);
     closeModal();
   }
 
   async function onCameraCaptured(event) {
-    const file = event.target.files && event.target.files[0];
-    if (!file) return;
+    const files = event.target.files ? Array.from(event.target.files) : [];
+    if (files.length === 0) return;
 
-    setLoading(true, '正在壓縮照片並最佳化空間...');
+    setLoading(true, `正在壓縮 ${files.length} 張照片並最佳化空間...`);
     try {
-      const processed = await ImageProcessor.processPhoto(file);
-      const newImageId = uuid();
-      await DB.put('images', {
-        id: newImageId,
-        photoBlob: processed.photoBlob,
-        thumbBlob: processed.thumbBlob,
-        reportBlob: processed.reportBlob,
-        sizeBytes: processed.sizeBytes,
-        createdAt: Date.now()
-      });
+      const addedIds = [];
+      for (const file of files) {
+        const processed = await ImageProcessor.processPhoto(file);
+        const newImageId = uuid();
+        await DB.put('images', {
+          id: newImageId,
+          photoBlob: processed.photoBlob,
+          thumbBlob: processed.thumbBlob,
+          reportBlob: processed.reportBlob,
+          sizeBytes: processed.sizeBytes,
+          createdAt: Date.now()
+        });
+        addedIds.push(newImageId);
+      }
 
       if (state.view === 'form') {
-        state.formData.imageId = newImageId;
+        const prev = Array.isArray(state.formData.imageIds) ? state.formData.imageIds : [];
+        state.formData.imageIds = [...prev, ...addedIds];
         state.formDirty = true;
         setLoading(false);
         render();
-        showToast('已更新設備照片');
+        showToast(`已新增 ${addedIds.length} 張照片（目前共 ${state.formData.imageIds.length} 張）`);
       } else {
         const cl = await DB.getById('checklists', state.checklistId);
         const autoCode = `${cl.codePrefix}-${String(cl.nextSequence).padStart(3, '0')}`;
         state.formMode = 'create';
         state.formData = {
-          imageId: newImageId,
+          imageIds: addedIds,
           code: autoCode,
           name: '',
           location: '',
@@ -2187,6 +2483,18 @@ const App = (() => {
       setLoading(false);
       showToast('照片處理失敗，請重新拍攝或確認手機空間是否足夠', true);
     }
+  }
+
+  function removeFormPhoto(index) {
+    if (!Array.isArray(state.formData.imageIds)) return;
+    state.formData.imageIds.splice(index, 1);
+    state.formDirty = true;
+    render();
+  }
+
+  function selectDetailPhoto(index) {
+    state.detailPhotoIndex = index;
+    render();
   }
 
   function onFormFieldChange(field, val) {
@@ -2210,9 +2518,7 @@ const App = (() => {
   }
 
   async function discardFormAndLeave() {
-    if (state.formData.imageId) {
-      await DB.remove('images', state.formData.imageId);
-    }
+    for (const id of (state.formData.imageIds || [])) await DB.remove('images', id);
     await DB.remove('drafts', state.checklistId);
     closeModal();
     state.view = 'equipments';
@@ -2246,6 +2552,7 @@ const App = (() => {
         cl.nextSequence = (cl.nextSequence || 1) + 1;
         cl.updatedAt = now;
 
+        const finalImageIds = Array.isArray(state.formData.imageIds) ? [...state.formData.imageIds] : [];
         await DB.put('equipments', {
           id: newId,
           checklistId: cl.id,
@@ -2254,7 +2561,8 @@ const App = (() => {
           location,
           materials,
           note,
-          imageId: state.formData.imageId,
+          imageId: finalImageIds[0] || null,
+          imageIds: finalImageIds,
           createdAt: now,
           updatedAt: now
         });
@@ -2273,7 +2581,9 @@ const App = (() => {
         eq.location = location;
         eq.materials = materials;
         eq.note = note;
-        eq.imageId = state.formData.imageId;
+        const editedImageIds = Array.isArray(state.formData.imageIds) ? [...state.formData.imageIds] : [];
+        eq.imageId = editedImageIds[0] || null;
+        eq.imageIds = editedImageIds;
         eq.updatedAt = Date.now();
         await DB.put('equipments', eq);
 
@@ -2328,12 +2638,14 @@ const App = (() => {
     } else {
       for (const eq of equipments) {
         let thumbHtml = `<div class="eq-thumb-placeholder">無照片</div>`;
-        if (eq.imageId) {
-          const imgRec = await DB.getById('images', eq.imageId);
+        const eqIds = getEqImageIds(eq);
+        if (eqIds.length > 0) {
+          const imgRec = await DB.getById('images', eqIds[0]);
           if (myToken !== eqRenderToken) return;
           if (imgRec && imgRec.thumbBlob) {
             const url = createTrackedUrl(imgRec.thumbBlob);
-            thumbHtml = `<img class="eq-thumb" src="${url}" alt="" />`;
+            const badgeHtml = eqIds.length > 1 ? `<span class="thumb-count-badge">📷 ${eqIds.length}</span>` : '';
+            thumbHtml = `<div class="thumb-wrap"><img class="eq-thumb" src="${url}" alt="" />${badgeHtml}</div>`;
           }
         }
         const isHighlight = state.highlightEqId === eq.id;
@@ -2382,6 +2694,7 @@ const App = (() => {
 
   function openEquipmentDetail(eqId) {
     state.equipmentId = eqId;
+    state.detailPhotoIndex = 0;
     state.view = 'detail';
     render();
   }
@@ -2392,7 +2705,7 @@ const App = (() => {
     state.equipmentId = eq.id;
     state.formMode = 'edit';
     state.formData = {
-      imageId: eq.imageId || null,
+      imageIds: getEqImageIds(eq),
       code: eq.code,
       name: eq.name,
       location: eq.location || '',
@@ -2422,7 +2735,7 @@ const App = (() => {
   async function deleteEquipment(eqId) {
     const eq = await DB.getById('equipments', eqId);
     if (eq) {
-      if (eq.imageId) await DB.remove('images', eq.imageId);
+      for (const id of getEqImageIds(eq)) await DB.remove('images', id);
       await DB.remove('equipments', eq.id);
     }
     closeModal();
@@ -2554,7 +2867,7 @@ const App = (() => {
         📦 匯出整個清單（.zip 含照片接力包）
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistExcel('${cl.id}')">
-        📊 匯出 Excel 表格（.xlsx 不含圖片）
+        📊 匯出 Excel 表格（.xlsx 含點開附註看圖）
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistHtmlReport('${cl.id}')">
         📄 匯出網頁看圖報告（.html 免安裝檢視）
@@ -2574,17 +2887,19 @@ const App = (() => {
       const exportEquipments = [];
 
       for (const eq of eqs) {
-        let photoFile = null;
-        let thumbFile = null;
-        if (eq.imageId) {
-          const imgRec = await DB.getById('images', eq.imageId);
+        const photoFiles = [];
+        const thumbFiles = [];
+        for (const imgId of getEqImageIds(eq)) {
+          const imgRec = await DB.getById('images', imgId);
           if (imgRec && imgRec.photoBlob) {
-            photoFile = `photos/${eq.imageId}.jpg`;
-            zipEntries.push({ name: photoFile, data: new Uint8Array(await imgRec.photoBlob.arrayBuffer()) });
+            const pf = `photos/${imgId}.jpg`;
+            photoFiles.push(pf);
+            zipEntries.push({ name: pf, data: new Uint8Array(await imgRec.photoBlob.arrayBuffer()) });
           }
           if (imgRec && imgRec.thumbBlob) {
-            thumbFile = `thumbs/${eq.imageId}.jpg`;
-            zipEntries.push({ name: thumbFile, data: new Uint8Array(await imgRec.thumbBlob.arrayBuffer()) });
+            const tf = `thumbs/${imgId}.jpg`;
+            thumbFiles.push(tf);
+            zipEntries.push({ name: tf, data: new Uint8Array(await imgRec.thumbBlob.arrayBuffer()) });
           }
         }
         exportEquipments.push({
@@ -2593,8 +2908,10 @@ const App = (() => {
           location: eq.location || '',
           materials: eq.materials || '',
           note: eq.note || '',
-          photoFile,
-          thumbFile,
+          photoFile: photoFiles[0] || null,
+          thumbFile: thumbFiles[0] || null,
+          photoFiles,
+          thumbFiles,
           createdAt: eq.createdAt
         });
       }
@@ -2622,25 +2939,20 @@ const App = (() => {
 
   async function exportChecklistExcel(checklistId) {
     closeModal();
-    setLoading(true, '正在產生 Excel 表格（不含圖片）...');
+    setLoading(true, '正在產生 Excel 表格（內含點開附註看圖）...');
     try {
       const cl = await DB.getById('checklists', checklistId);
       const eqs = await DB.getByIndex('equipments', 'checklistId', checklistId);
       eqs.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
 
-      const rows = [['設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間']];
-      for (const eq of eqs) {
-        rows.push([
-          eq.code || '',
-          eq.name || '',
-          eq.location || '',
-          eq.materials || '',
-          eq.note || '',
-          formatDate(eq.createdAt)
-        ]);
-      }
+      const sheetObj = await buildExcelSheetWithHiddenPhotos(
+        cl.name,
+        ['設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間'],
+        eqs,
+        (eq) => [eq.code || '', eq.name || '', eq.location || '', eq.materials || '', eq.note || '', formatDate(eq.createdAt)]
+      );
 
-      const xlsxBlob = MiniXlsx.createWorkbookBlob([{ name: cl.name, rows }]);
+      const xlsxBlob = MiniXlsx.createWorkbookBlob([sheetObj]);
       setLoading(false);
       triggerDownloadOrShare(xlsxBlob, `${safeFilename(cl.name)}_${todayTag()}.xlsx`, `${cl.name} Excel 清單`);
     } catch (_) {
@@ -2660,19 +2972,23 @@ const App = (() => {
       const cardsHtml = [];
       for (const eq of eqs) {
         let imgBlock = '';
-        if (eq.imageId) {
-          const imgRec = await DB.getById('images', eq.imageId);
-          const blobToUse = imgRec ? (imgRec.reportBlob || imgRec.photoBlob) : null;
-          if (blobToUse) {
-            const dataUrl = await ImageProcessor.blobToDataURL(blobToUse);
+        const repIds = getEqImageIds(eq);
+        if (repIds.length > 0) {
+          const dataUrls = [];
+          for (const id of repIds) {
+            const imgRec = await DB.getById('images', id);
+            const blobToUse = imgRec ? (imgRec.reportBlob || imgRec.photoBlob) : null;
+            if (blobToUse) dataUrls.push(await ImageProcessor.blobToDataURL(blobToUse));
+          }
+          if (dataUrls.length > 0) {
             imgBlock = `
               <details class="img-details">
                 <summary>
-                  <img src="${dataUrl}" class="photo" alt="設備照片" />
-                  <span class="tap-tip">點擊展開 / 收合大圖</span>
+                  <img src="${dataUrls[0]}" class="photo" alt="設備照片" />
+                  <span class="tap-tip">點擊展開 / 收合全部 ${dataUrls.length} 張大圖</span>
                 </summary>
                 <div class="full-img-wrap">
-                  <img src="${dataUrl}" class="full-photo" alt="設備大圖" />
+                  ${dataUrls.map((u, idx) => `<div style="margin-bottom:8px;"><div style="color:#CBD5E1;font-size:12px;margin-bottom:4px;">照片 ${idx + 1} / ${dataUrls.length}</div><img src="${u}" class="full-photo" alt="設備大圖 ${idx + 1}" /></div>`).join('')}
                 </div>
               </details>
             `;
@@ -2747,7 +3063,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         📦 匯出整個資料夾（.zip 含所有照片與清單）
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportFolderExcel('${folder.id}')">
-        📊 匯出整個資料夾 Excel（.xlsx 多分頁，不含圖片）
+        📊 匯出整個資料夾 Excel（.xlsx 多分頁，含點開附註看圖）
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;" onclick="App.closeModal()">取消</button>
     `);
@@ -2829,7 +3145,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
 
   async function exportFolderExcel(folderId) {
     closeModal();
-    setLoading(true, '正在產生資料夾 Excel 活頁簿（不含圖片）...');
+    setLoading(true, '正在產生資料夾 Excel 活頁簿（內含點開附註看圖）...');
     try {
       const folder = await DB.getById('folders', folderId);
       const checklists = await DB.getByIndex('checklists', 'folderId', folderId);
@@ -2838,18 +3154,13 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       for (const cl of checklists) {
         const eqs = await DB.getByIndex('equipments', 'checklistId', cl.id);
         eqs.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
-        const rows = [['設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間']];
-        for (const eq of eqs) {
-          rows.push([
-            eq.code || '',
-            eq.name || '',
-            eq.location || '',
-            eq.materials || '',
-            eq.note || '',
-            formatDate(eq.createdAt)
-          ]);
-        }
-        sheets.push({ name: cl.name, rows });
+        const sheetObj = await buildExcelSheetWithHiddenPhotos(
+          cl.name,
+          ['設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間'],
+          eqs,
+          (eq) => [eq.code || '', eq.name || '', eq.location || '', eq.materials || '', eq.note || '', formatDate(eq.createdAt)]
+        );
+        sheets.push(sheetObj);
       }
 
       const xlsxBlob = MiniXlsx.createWorkbookBlob(sheets);
@@ -2920,7 +3231,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
   }
 
   async function exportAllDataExcel() {
-    setLoading(true, '正在產生全部資料 Excel 總表（不含圖片）...');
+    setLoading(true, '正在產生全部資料 Excel 總表（內含點開附註看圖）...');
     try {
       const folders = await DB.getAll('folders');
       const checklists = await DB.getAll('checklists');
@@ -2929,44 +3240,39 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       const folderMap = new Map(folders.map(f => [f.id, f.name]));
       const checklistMap = new Map(checklists.map(c => [c.id, c]));
 
-      // 第一個分頁：全機設備總表
-      const summaryRows = [['所屬資料夾', '所屬清單', '設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間']];
       const sortedEqs = [...equipments].sort((a, b) => b.createdAt - a.createdAt);
-      for (const eq of sortedEqs) {
-        const cl = checklistMap.get(eq.checklistId);
-        const fName = cl ? (folderMap.get(cl.folderId) || '未分類') : '未分類';
-        const cName = cl ? cl.name : '未分類';
-        summaryRows.push([
-          fName,
-          cName,
-          eq.code || '',
-          eq.name || '',
-          eq.location || '',
-          eq.materials || '',
-          eq.note || '',
-          formatDate(eq.createdAt)
-        ]);
-      }
-
-      const sheets = [{ name: '全部設備總表', rows: summaryRows }];
-
-      // 依各清單建立獨立分頁
-      for (const cl of checklists) {
-        const fName = folderMap.get(cl.folderId) || '';
-        const clEqs = equipments.filter(e => e.checklistId === cl.id);
-        clEqs.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
-        const rows = [['設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間']];
-        for (const eq of clEqs) {
-          rows.push([
+      const summarySheet = await buildExcelSheetWithHiddenPhotos(
+        '全部設備總表',
+        ['所屬資料夾', '所屬清單', '設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間'],
+        sortedEqs,
+        (eq) => {
+          const cl = checklistMap.get(eq.checklistId);
+          return [
+            cl ? (folderMap.get(cl.folderId) || '未分類') : '未分類',
+            cl ? cl.name : '未分類',
             eq.code || '',
             eq.name || '',
             eq.location || '',
             eq.materials || '',
             eq.note || '',
             formatDate(eq.createdAt)
-          ]);
+          ];
         }
-        sheets.push({ name: `${fName}-${cl.name}`, rows });
+      );
+
+      const sheets = [summarySheet];
+
+      for (const cl of checklists) {
+        const fName = folderMap.get(cl.folderId) || '';
+        const clEqs = equipments.filter(e => e.checklistId === cl.id);
+        clEqs.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
+        const sheetObj = await buildExcelSheetWithHiddenPhotos(
+          `${fName}-${cl.name}`,
+          ['設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間'],
+          clEqs,
+          (eq) => [eq.code || '', eq.name || '', eq.location || '', eq.materials || '', eq.note || '', formatDate(eq.createdAt)]
+        );
+        sheets.push(sheetObj);
       }
 
       const xlsxBlob = MiniXlsx.createWorkbookBlob(sheets);
@@ -3106,7 +3412,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       if (targetChecklist && mode === 'replace') {
         const oldEqs = await DB.getByIndex('equipments', 'checklistId', targetChecklist.id);
         for (const e of oldEqs) {
-          if (e.imageId) await DB.remove('images', e.imageId);
+          for (const id of getEqImageIds(e)) await DB.remove('images', id);
           await DB.remove('equipments', e.id);
         }
         targetChecklist.codePrefix = manifest.checklist.codePrefix;
@@ -3141,20 +3447,25 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         }
         usedCodes.add(finalCode);
 
-        let newImageId = null;
-        if (item.photoFile && entries[item.photoFile]) {
-          newImageId = uuid();
-          const photoBlob = new Blob([entries[item.photoFile]], { type: 'image/jpeg' });
-          const thumbBlob = (item.thumbFile && entries[item.thumbFile])
-            ? new Blob([entries[item.thumbFile]], { type: 'image/jpeg' })
-            : photoBlob;
-          await DB.put('images', {
-            id: newImageId,
-            photoBlob,
-            thumbBlob,
-            sizeBytes: photoBlob.size + thumbBlob.size,
-            createdAt: Date.now()
-          });
+        const importedImageIds = [];
+        const pList = Array.isArray(item.photoFiles) && item.photoFiles.length > 0 ? item.photoFiles : (item.photoFile ? [item.photoFile] : []);
+        const tList = Array.isArray(item.thumbFiles) ? item.thumbFiles : (item.thumbFile ? [item.thumbFile] : []);
+        for (let k = 0; k < pList.length; k++) {
+          const pf = pList[k];
+          const tf = tList[k];
+          if (pf && entries[pf]) {
+            const newImageId = uuid();
+            const photoBlob = new Blob([entries[pf]], { type: 'image/jpeg' });
+            const thumbBlob = (tf && entries[tf]) ? new Blob([entries[tf]], { type: 'image/jpeg' }) : photoBlob;
+            await DB.put('images', {
+              id: newImageId,
+              photoBlob,
+              thumbBlob,
+              sizeBytes: photoBlob.size + thumbBlob.size,
+              createdAt: Date.now()
+            });
+            importedImageIds.push(newImageId);
+          }
         }
 
         await DB.put('equipments', {
@@ -3165,7 +3476,8 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
           location: item.location || '',
           materials: item.materials || '',
           note: item.note || '',
-          imageId: newImageId,
+          imageId: importedImageIds[0] || null,
+          imageIds: importedImageIds,
           createdAt: item.createdAt || Date.now(),
           updatedAt: Date.now()
         });
@@ -3343,8 +3655,8 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       const images = await DB.getAll('images');
 
       const validIds = new Set();
-      equipments.forEach(e => { if (e.imageId) validIds.add(e.imageId); });
-      drafts.forEach(d => { if (d.imageId) validIds.add(d.imageId); });
+      equipments.forEach(e => getEqImageIds(e).forEach(id => validIds.add(id)));
+      drafts.forEach(d => getEqImageIds(d).forEach(id => validIds.add(id)));
 
       let deletedCount = 0;
       let freedBytes = 0;
@@ -3429,12 +3741,14 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
           const pathTag = [fName, cName].filter(Boolean).join(' / ');
 
           let thumbHtml = `<div class="eq-thumb-placeholder">無照片</div>`;
-          if (eq.imageId) {
-            const imgRec = await DB.getById('images', eq.imageId);
+          const eqIds = getEqImageIds(eq);
+          if (eqIds.length > 0) {
+            const imgRec = await DB.getById('images', eqIds[0]);
             if (myToken !== homeRenderToken) return;
             if (imgRec && imgRec.thumbBlob) {
               const url = createTrackedUrl(imgRec.thumbBlob);
-              thumbHtml = `<img class="eq-thumb" src="${url}" alt="" />`;
+              const badgeHtml = eqIds.length > 1 ? `<span class="thumb-count-badge">📷 ${eqIds.length}</span>` : '';
+              thumbHtml = `<div class="thumb-wrap"><img class="eq-thumb" src="${url}" alt="" />${badgeHtml}</div>`;
             }
           }
 
@@ -3575,6 +3889,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     if (!eq) return;
     state.checklistId = eq.checklistId;
     state.equipmentId = eq.id;
+    state.detailPhotoIndex = 0;
     state.fromHomeSearch = true;
     state.view = 'detail';
     render();
@@ -3595,7 +3910,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         📦 匯出勾選設備（.zip 含照片接力包）
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportSelectedExcel()">
-        📊 匯出勾選設備 Excel（.xlsx 不含圖片）
+        📊 匯出勾選設備 Excel（.xlsx 含點開附註看圖）
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportSelectedHtmlReport()">
         📄 匯出勾選設備網頁報告（.html 免安裝檢視）
@@ -3677,7 +3992,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
 
   async function exportSelectedExcel() {
     closeModal();
-    setLoading(true, '正在產生勾選設備 Excel 表格（不含圖片）...');
+    setLoading(true, '正在產生勾選設備 Excel 表格（內含點開附註看圖）...');
     try {
       const eqs = await getSelectedEquipmentsSorted();
       const folders = await DB.getAll('folders');
@@ -3685,25 +4000,27 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       const folderMap = new Map(folders.map(f => [f.id, f.name]));
       const clMap = new Map(checklists.map(c => [c.id, c]));
 
-      const rows = [['所屬資料夾', '所屬清單', '設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間']];
-      for (const eq of eqs) {
-        const cl = clMap.get(eq.checklistId);
-        const fName = cl ? (folderMap.get(cl.folderId) || '未分類') : '未分類';
-        const cName = cl ? cl.name : '未分類';
-        rows.push([
-          fName,
-          cName,
-          eq.code || '',
-          eq.name || '',
-          eq.location || '',
-          eq.materials || '',
-          eq.note || '',
-          formatDate(eq.createdAt)
-        ]);
-      }
+      const sheetObj = await buildExcelSheetWithHiddenPhotos(
+        '勾選設備清單',
+        ['所屬資料夾', '所屬清單', '設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間'],
+        eqs,
+        (eq) => {
+          const cl = clMap.get(eq.checklistId);
+          return [
+            cl ? (folderMap.get(cl.folderId) || '未分類') : '未分類',
+            cl ? cl.name : '未分類',
+            eq.code || '',
+            eq.name || '',
+            eq.location || '',
+            eq.materials || '',
+            eq.note || '',
+            formatDate(eq.createdAt)
+          ];
+        }
+      );
 
       const keywordTag = state.homeSearchQuery.trim() ? `_${safeFilename(state.homeSearchQuery.trim())}` : '';
-      const xlsxBlob = MiniXlsx.createWorkbookBlob([{ name: '勾選設備清單', rows }]);
+      const xlsxBlob = MiniXlsx.createWorkbookBlob([sheetObj]);
       setLoading(false);
       triggerDownloadOrShare(xlsxBlob, `勾選設備${keywordTag}_${eqs.length}筆_${todayTag()}.xlsx`, `勾選設備 Excel`);
     } catch (_) {
@@ -3730,19 +4047,23 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         const sourceTag = [fName, cName].filter(Boolean).join(' / ');
 
         let imgBlock = '';
-        if (eq.imageId) {
-          const imgRec = await DB.getById('images', eq.imageId);
-          const blobToUse = imgRec ? (imgRec.reportBlob || imgRec.photoBlob) : null;
-          if (blobToUse) {
-            const dataUrl = await ImageProcessor.blobToDataURL(blobToUse);
+        const repIds = getEqImageIds(eq);
+        if (repIds.length > 0) {
+          const dataUrls = [];
+          for (const id of repIds) {
+            const imgRec = await DB.getById('images', id);
+            const blobToUse = imgRec ? (imgRec.reportBlob || imgRec.photoBlob) : null;
+            if (blobToUse) dataUrls.push(await ImageProcessor.blobToDataURL(blobToUse));
+          }
+          if (dataUrls.length > 0) {
             imgBlock = `
               <details class="img-details">
                 <summary>
-                  <img src="${dataUrl}" class="photo" alt="設備照片" />
-                  <span class="tap-tip">點擊展開 / 收合大圖</span>
+                  <img src="${dataUrls[0]}" class="photo" alt="設備照片" />
+                  <span class="tap-tip">點擊展開 / 收合全部 ${dataUrls.length} 張大圖</span>
                 </summary>
                 <div class="full-img-wrap">
-                  <img src="${dataUrl}" class="full-photo" alt="設備大圖" />
+                  ${dataUrls.map((u, idx) => `<div style="margin-bottom:8px;"><div style="color:#CBD5E1;font-size:12px;margin-bottom:4px;">照片 ${idx + 1} / ${dataUrls.length}</div><img src="${u}" class="full-photo" alt="設備大圖 ${idx + 1}" /></div>`).join('')}
                 </div>
               </details>
             `;
@@ -3822,6 +4143,8 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     resumeDraft,
     discardDraftOnly,
     onCameraCaptured,
+    removeFormPhoto,
+    selectDetailPhoto,
     onFormFieldChange,
     saveDraftAndLeave,
     discardFormAndLeave,
