@@ -1670,8 +1670,33 @@ const App = (() => {
     return [];
   }
 
-  // Helper: build an Excel sheet with hidden click/hover photo comments for multiple photos per row
-  async function buildExcelSheetWithHiddenPhotos(sheetName, baseHeaders, items, rowBuilder) {
+  // 依「所屬資料夾 -> 所屬清單 -> 設備編號」做預設排序
+  function sortEquipmentsByFolderAndChecklist(items, folders, checklists) {
+    const folderMap = new Map(folders.map(f => [f.id, f]));
+    const clMap = new Map(checklists.map(c => [c.id, c]));
+    return [...items].sort((a, b) => {
+      const clA = clMap.get(a.checklistId);
+      const clB = clMap.get(b.checklistId);
+      const fA = clA ? folderMap.get(clA.folderId) : null;
+      const fB = clB ? folderMap.get(clB.folderId) : null;
+
+      const fNameA = fA ? (fA.name || '') : '未分類';
+      const fNameB = fB ? (fB.name || '') : '未分類';
+      const fCmp = fNameA.localeCompare(fNameB, 'zh-Hant', { numeric: true });
+      if (fCmp !== 0) return fCmp;
+
+      const cNameA = clA ? (clA.name || '') : '未分類';
+      const cNameB = clB ? (clB.name || '') : '未分類';
+      const cCmp = cNameA.localeCompare(cNameB, 'zh-Hant', { numeric: true });
+      if (cCmp !== 0) return cCmp;
+
+      return (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true });
+    });
+  }
+
+  // 建立與預覽表欄位順序完全一致的 Excel 工作表：
+  // 欄位順序：設備編號 | 設備名稱 | 照片 1（點開附註看圖）... | 地點 / 位置 | 使用材料 / 規格 | 巡檢備註 | 建檔時間 | 所屬資料夾 / 清單（最後一欄）
+  async function buildUnifiedExcelSheet(sheetName, items, folderMap, clMap) {
     let maxPhotos = 0;
     const resolvedItemImages = [];
     for (const item of items) {
@@ -1686,37 +1711,51 @@ const App = (() => {
       resolvedItemImages.push(validBlobs);
     }
 
-    const headerRow = [...baseHeaders];
-    for (let p = 1; p <= maxPhotos; p++) {
-      headerRow.push(`照片 ${p}（點開附註看圖）`);
+    const photoSlots = Math.max(1, maxPhotos);
+    const headerRow = ['設備編號', '設備名稱'];
+    for (let p = 1; p <= photoSlots; p++) {
+      headerRow.push(photoSlots === 1 ? '照片（點開附註看圖）' : `照片 ${p}（點開附註看圖）`);
     }
+    headerRow.push('地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間', '所屬資料夾 / 清單');
 
     const rows = [headerRow];
     const comments = [];
-    const baseColCount = baseHeaders.length;
 
     for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      const baseCols = rowBuilder(item);
+      const eq = items[i];
       const blobs = resolvedItemImages[i];
-      const rowIndex0 = i + 1; // row 0 is header
+      const rowIndex0 = i + 1; // row 0 為標題列
 
-      for (let p = 0; p < maxPhotos; p++) {
+      const cl = clMap.get(eq.checklistId);
+      const fName = cl ? (folderMap.get(cl.folderId) || '未分類') : '未分類';
+      const cName = cl ? cl.name : '未分類';
+      const folderChecklistLabel = `${fName} / ${cName}`;
+
+      const rowCells = [eq.code || '', eq.name || ''];
+      for (let p = 0; p < photoSlots; p++) {
         if (p < blobs.length) {
-          baseCols.push(`📷 照片 ${p + 1}（點開附註檢視）`);
+          rowCells.push(photoSlots === 1 ? '📷 點開附註檢視照片' : `📷 照片 ${p + 1}（點開附註檢視）`);
           const jpegBytes = new Uint8Array(await blobs[p].arrayBuffer());
           comments.push({
             row: rowIndex0,
-            col: baseColCount + p,
+            col: 2 + p, // 第 3 欄起（0-based index 2）為照片欄
             jpegBytes,
             width: 260,
             height: 195
           });
         } else {
-          baseCols.push('');
+          rowCells.push('無照片');
         }
       }
-      rows.push(baseCols);
+
+      rowCells.push(
+        eq.location || '',
+        eq.materials || '',
+        eq.note || '',
+        formatDate(eq.createdAt),
+        folderChecklistLabel
+      );
+      rows.push(rowCells);
     }
 
     return { name: sheetName, rows, comments };
@@ -2936,7 +2975,7 @@ const App = (() => {
         📦 匯出整個清單（.zip 含照片接力包）
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistHtmlReport('${cl.id}')">
-        📄 匯出網頁看圖報告（.html 免安裝檢視）
+        📄 匯出網頁看圖報告（.zip 可傳 LINE 檢視）
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;" onclick="App.closeModal()">取消</button>
     `);
@@ -3008,15 +3047,14 @@ const App = (() => {
     setLoading(true, '正在產生 Excel 表格（內含點開附註看圖）...');
     try {
       const cl = await DB.getById('checklists', checklistId);
-      const eqs = await DB.getByIndex('equipments', 'checklistId', checklistId);
-      eqs.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
+      const folders = await DB.getAll('folders');
+      const checklists = await DB.getAll('checklists');
+      const folderMap = new Map(folders.map(f => [f.id, f.name]));
+      const clMap = new Map(checklists.map(c => [c.id, c]));
 
-      const sheetObj = await buildExcelSheetWithHiddenPhotos(
-        cl.name,
-        ['設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間'],
-        eqs,
-        (eq) => [eq.code || '', eq.name || '', eq.location || '', eq.materials || '', eq.note || '', formatDate(eq.createdAt)]
-      );
+      const rawEqs = await DB.getByIndex('equipments', 'checklistId', checklistId);
+      const eqs = sortEquipmentsByFolderAndChecklist(rawEqs, folders, checklists);
+      const sheetObj = await buildUnifiedExcelSheet(cl.name, eqs, folderMap, clMap);
 
       const xlsxBlob = MiniXlsx.createWorkbookBlob([sheetObj]);
       setLoading(false);
@@ -3099,9 +3137,12 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
 <div id="list">${cardsHtml.join('')}</div>
 </div></body></html>`;
 
-      const htmlBlob = new Blob([reportHtml], { type: 'text/html;charset=utf-8' });
+      const encoder = new TextEncoder();
+      const repZipBlob = MiniZip.createZip([
+        { name: `${safeFilename(cl.name)}_巡檢報告.html`, data: encoder.encode(reportHtml) }
+      ]);
       setLoading(false);
-      triggerDownloadOrShare(htmlBlob, `${safeFilename(cl.name)}_報告_${todayTag()}.html`, `${cl.name} 巡檢報告`);
+      triggerDownloadOrShare(repZipBlob, `${safeFilename(cl.name)}_網頁報告_${todayTag()}.zip`, `${cl.name} 網頁報告`);
     } catch (_) {
       setLoading(false);
       showToast('產生網頁報告失敗，請稍後再試', true);
@@ -3214,18 +3255,20 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     setLoading(true, '正在產生資料夾 Excel 活頁簿（內含點開附註看圖）...');
     try {
       const folder = await DB.getById('folders', folderId);
-      const checklists = await DB.getByIndex('checklists', 'folderId', folderId);
-      const sheets = [];
+      const folders = await DB.getAll('folders');
+      const allChecklists = await DB.getAll('checklists');
+      const folderMap = new Map(folders.map(f => [f.id, f.name]));
+      const clMap = new Map(allChecklists.map(c => [c.id, c]));
 
+      const checklists = allChecklists
+        .filter(c => c.folderId === folderId)
+        .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh-Hant', { numeric: true }));
+
+      const sheets = [];
       for (const cl of checklists) {
-        const eqs = await DB.getByIndex('equipments', 'checklistId', cl.id);
-        eqs.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
-        const sheetObj = await buildExcelSheetWithHiddenPhotos(
-          cl.name,
-          ['設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間'],
-          eqs,
-          (eq) => [eq.code || '', eq.name || '', eq.location || '', eq.materials || '', eq.note || '', formatDate(eq.createdAt)]
-        );
+        const rawEqs = await DB.getByIndex('equipments', 'checklistId', cl.id);
+        const eqs = sortEquipmentsByFolderAndChecklist(rawEqs, folders, allChecklists);
+        const sheetObj = await buildUnifiedExcelSheet(cl.name, eqs, folderMap, clMap);
         sheets.push(sheetObj);
       }
 
@@ -3304,40 +3347,28 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       const equipments = await DB.getAll('equipments');
 
       const folderMap = new Map(folders.map(f => [f.id, f.name]));
-      const checklistMap = new Map(checklists.map(c => [c.id, c]));
+      const clMap = new Map(checklists.map(c => [c.id, c]));
 
-      const sortedEqs = [...equipments].sort((a, b) => b.createdAt - a.createdAt);
-      const summarySheet = await buildExcelSheetWithHiddenPhotos(
-        '全部設備總表',
-        ['所屬資料夾', '所屬清單', '設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間'],
-        sortedEqs,
-        (eq) => {
-          const cl = checklistMap.get(eq.checklistId);
-          return [
-            cl ? (folderMap.get(cl.folderId) || '未分類') : '未分類',
-            cl ? cl.name : '未分類',
-            eq.code || '',
-            eq.name || '',
-            eq.location || '',
-            eq.materials || '',
-            eq.note || '',
-            formatDate(eq.createdAt)
-          ];
-        }
-      );
+      const sortedEqs = sortEquipmentsByFolderAndChecklist(equipments, folders, checklists);
+      const summarySheet = await buildUnifiedExcelSheet('全部設備總表', sortedEqs, folderMap, clMap);
 
       const sheets = [summarySheet];
+      const sortedChecklists = [...checklists].sort((a, b) => {
+        const fA = folderMap.get(a.folderId) || '未分類';
+        const fB = folderMap.get(b.folderId) || '未分類';
+        const fCmp = fA.localeCompare(fB, 'zh-Hant', { numeric: true });
+        if (fCmp !== 0) return fCmp;
+        return (a.name || '').localeCompare(b.name || '', 'zh-Hant', { numeric: true });
+      });
 
-      for (const cl of checklists) {
+      for (const cl of sortedChecklists) {
         const fName = folderMap.get(cl.folderId) || '';
-        const clEqs = equipments.filter(e => e.checklistId === cl.id);
-        clEqs.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
-        const sheetObj = await buildExcelSheetWithHiddenPhotos(
-          `${fName}-${cl.name}`,
-          ['設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間'],
-          clEqs,
-          (eq) => [eq.code || '', eq.name || '', eq.location || '', eq.materials || '', eq.note || '', formatDate(eq.createdAt)]
+        const clEqs = sortEquipmentsByFolderAndChecklist(
+          equipments.filter(e => e.checklistId === cl.id),
+          folders,
+          checklists
         );
+        const sheetObj = await buildUnifiedExcelSheet(`${fName}-${cl.name}`, clEqs, folderMap, clMap);
         sheets.push(sheetObj);
       }
 
@@ -3973,18 +4004,21 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
   let pickerPoolIds = []; // 供 Excel 表格選取器顯示的所有設備 ID 順序
 
   async function openExcelPickerForChecklist(checklistId) {
-    const eqs = await DB.getByIndex('equipments', 'checklistId', checklistId);
-    eqs.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
+    const folders = await DB.getAll('folders');
+    const checklists = await DB.getAll('checklists');
+    const rawEqs = await DB.getByIndex('equipments', 'checklistId', checklistId);
+    const eqs = sortEquipmentsByFolderAndChecklist(rawEqs, folders, checklists);
     pickerPoolIds = eqs.map(e => e.id);
-    // 預設全選該清單設備並保留順序，方便直接取消勾選不需要的列或調整上下順序
     state.selectedEqIds = new Set(pickerPoolIds);
     state.selectedOrderIds = [...pickerPoolIds];
     await renderExcelPickerModal('選取要輸出的設備（Excel 表格編排）');
   }
 
   async function openExcelPickerForAll() {
-    const eqs = await DB.getAll('equipments');
-    eqs.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
+    const folders = await DB.getAll('folders');
+    const checklists = await DB.getAll('checklists');
+    const rawEqs = await DB.getAll('equipments');
+    const eqs = sortEquipmentsByFolderAndChecklist(rawEqs, folders, checklists);
     pickerPoolIds = eqs.map(e => e.id);
     await renderExcelPickerModal('選取要輸出的設備（Excel 表格編排）');
   }
@@ -3994,8 +4028,9 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       showToast('請先勾選要匯出的設備', true);
       return;
     }
-    // 將目前勾選的設備（以及當前搜尋結果中的其餘設備）帶入 Excel 表格編排檢視
     const allEqs = await DB.getAll('equipments');
+    const folders = await DB.getAll('folders');
+    const checklists = await DB.getAll('checklists');
     const hq = state.homeSearchQuery.trim().toLowerCase();
     let pool = [];
     if (hq) {
@@ -4007,8 +4042,6 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     } else {
       pool = allEqs.filter(e => state.selectedEqIds.has(e.id));
     }
-    // 確保所有已勾選的項目都在池中，且依照 selectedOrderIds 排列在前方
-    const orderMap = new Map(state.selectedOrderIds.map((id, i) => [id, i]));
     const poolMap = new Map(pool.map(e => [e.id, e]));
     for (const id of state.selectedOrderIds) {
       if (!poolMap.has(id)) {
@@ -4016,13 +4049,9 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         if (extra) poolMap.set(id, extra);
       }
     }
-    const sortedPool = Array.from(poolMap.values()).sort((a, b) => {
-      const ia = orderMap.has(a.id) ? orderMap.get(a.id) : 999999;
-      const ib = orderMap.has(b.id) ? orderMap.get(b.id) : 999999;
-      if (ia !== ib) return ia - ib;
-      return (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true });
-    });
+    const sortedPool = sortEquipmentsByFolderAndChecklist(Array.from(poolMap.values()), folders, checklists);
     pickerPoolIds = sortedPool.map(e => e.id);
+    state.selectedOrderIds = pickerPoolIds.filter(id => state.selectedEqIds.has(id));
     await renderExcelPickerModal('勾選與編排要輸出的設備（Excel 預覽表）');
   }
 
@@ -4047,7 +4076,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       const cName = cl ? cl.name : '未分類';
       const imgIds = getEqImageIds(eq);
 
-      let thumbCell = `<span style="color:#94A3B8;font-size:12px;">無</span>`;
+      let thumbCell = `<span style="color:#94A3B8;font-size:12px;">無照片</span>`;
       if (imgIds.length > 0) {
         const imgRec = await DB.getById('images', imgIds[0]);
         if (imgRec && imgRec.thumbBlob) {
@@ -4071,6 +4100,8 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
           <td>${thumbCell}</td>
           <td>${escapeHtml(eq.location || '—')}</td>
           <td>${escapeHtml(eq.materials || '—')}</td>
+          <td>${escapeHtml(eq.note || '—')}</td>
+          <td>${formatDate(eq.createdAt)}</td>
           <td>${escapeHtml(fName)} / ${escapeHtml(cName)}</td>
         </tr>
       `);
@@ -4079,7 +4110,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     openModal(`
       <div class="sheet-title" style="margin-bottom:6px;">${escapeHtml(titleText)}</div>
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:13px;color:var(--text-sub);">
-        <span>已勾選 <strong style="color:var(--primary);font-size:15px;">${checkedCount}</strong> / ${validPool.length} 筆（可左右滑動檢視欄位、↑↓ 調整輸出順序）</span>
+        <span>已勾選 <strong style="color:var(--primary);font-size:15px;">${checkedCount}</strong> / ${validPool.length} 筆（匯出欄位與此表完全一致，↑↓ 可微調順序）</span>
         <button type="button" class="text-link-btn" style="padding:4px 6px;" onclick="App.togglePickerSelectAll()">${allChecked ? '取消全選' : '全選全部'}</button>
       </div>
       <div class="excel-picker-wrap">
@@ -4094,20 +4125,22 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
               <th>照片</th>
               <th>地點 / 位置</th>
               <th>使用材料 / 規格</th>
+              <th>巡檢備註</th>
+              <th>建檔時間</th>
               <th>所屬資料夾 / 清單</th>
             </tr>
           </thead>
           <tbody>
-            ${rowsHtml.length > 0 ? rowsHtml.join('') : '<tr><td colspan="9" style="text-align:center;padding:24px;color:#64748B;">目前沒有可選取的設備資料</td></tr>'}
+            ${rowsHtml.length > 0 ? rowsHtml.join('') : '<tr><td colspan="11" style="text-align:center;padding:24px;color:#64748B;">目前沒有可選取的設備資料</td></tr>'}
           </tbody>
         </table>
       </div>
       <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:8px;" onclick="App.exportSelectedExcel()">
-        📊 匯出已勾選 Excel（${checkedCount} 筆，含點開附註看圖）
+        📊 匯出已勾選 Excel（${checkedCount} 筆，與預覽表同格式）
       </button>
       <div style="display:flex;gap:8px;margin-bottom:8px;">
         <button type="button" class="btn btn-outline" style="font-size:14px;padding:0 10px;" onclick="App.exportSelectedZip()">📦 匯出 ZIP（${checkedCount} 筆）</button>
-        <button type="button" class="btn btn-outline" style="font-size:14px;padding:0 10px;" onclick="App.exportSelectedHtmlReport()">📄 網頁報告（${checkedCount} 筆）</button>
+        <button type="button" class="btn btn-outline" style="font-size:14px;padding:0 10px;" onclick="App.exportSelectedHtmlReport()">📄 網頁報告包（${checkedCount} 筆）</button>
       </div>
       <button type="button" class="btn btn-outline" style="width:100%;min-height:44px;" onclick="App.closeModal()">完成 / 關閉</button>
     `);
@@ -4149,8 +4182,9 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
 
   async function getSelectedEquipmentsSorted() {
     const allEqs = await DB.getAll('equipments');
+    const folders = await DB.getAll('folders');
+    const checklists = await DB.getAll('checklists');
     const eqMap = new Map(allEqs.map(e => [e.id, e]));
-    // 優先依照使用者在 Excel 預覽表中編排的順序輸出
     const ordered = [];
     const seen = new Set();
     for (const id of state.selectedOrderIds) {
@@ -4159,9 +4193,11 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         seen.add(id);
       }
     }
-    const remaining = allEqs
-      .filter(e => state.selectedEqIds.has(e.id) && !seen.has(e.id))
-      .sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
+    const remaining = sortEquipmentsByFolderAndChecklist(
+      allEqs.filter(e => state.selectedEqIds.has(e.id) && !seen.has(e.id)),
+      folders,
+      checklists
+    );
     return [...ordered, ...remaining];
   }
 
@@ -4239,24 +4275,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       const folderMap = new Map(folders.map(f => [f.id, f.name]));
       const clMap = new Map(checklists.map(c => [c.id, c]));
 
-      const sheetObj = await buildExcelSheetWithHiddenPhotos(
-        '勾選設備清單',
-        ['所屬資料夾', '所屬清單', '設備編號', '設備名稱', '地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間'],
-        eqs,
-        (eq) => {
-          const cl = clMap.get(eq.checklistId);
-          return [
-            cl ? (folderMap.get(cl.folderId) || '未分類') : '未分類',
-            cl ? cl.name : '未分類',
-            eq.code || '',
-            eq.name || '',
-            eq.location || '',
-            eq.materials || '',
-            eq.note || '',
-            formatDate(eq.createdAt)
-          ];
-        }
-      );
+      const sheetObj = await buildUnifiedExcelSheet('勾選設備清單', eqs, folderMap, clMap);
 
       const keywordTag = state.homeSearchQuery.trim() ? `_${safeFilename(state.homeSearchQuery.trim())}` : '';
       const xlsxBlob = MiniXlsx.createWorkbookBlob([sheetObj]);
@@ -4350,9 +4369,12 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
 </div></body></html>`;
 
       const keywordTag = state.homeSearchQuery.trim() ? `_${safeFilename(state.homeSearchQuery.trim())}` : '';
-      const htmlBlob = new Blob([reportHtml], { type: 'text/html;charset=utf-8' });
+      const encoder = new TextEncoder();
+      const repZipBlob = MiniZip.createZip([
+        { name: `勾選設備${keywordTag}_巡檢報告.html`, data: encoder.encode(reportHtml) }
+      ]);
       setLoading(false);
-      triggerDownloadOrShare(htmlBlob, `勾選設備${keywordTag}_${eqs.length}筆_${todayTag()}.html`, `勾選設備巡檢報告`);
+      triggerDownloadOrShare(repZipBlob, `勾選設備${keywordTag}_網頁報告_${eqs.length}筆_${todayTag()}.zip`, `勾選設備網頁報告`);
     } catch (_) {
       setLoading(false);
       showToast('產生網頁報告失敗，請稍後再試', true);
