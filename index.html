@@ -808,6 +808,74 @@
       height: 100%;
       object-fit: cover;
     }
+
+    .excel-picker-wrap {
+      width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      border: 1px solid #CBD5E1;
+      border-radius: 8px;
+      margin-bottom: 14px;
+      max-height: 46vh;
+      overflow-y: auto;
+      background: #FFFFFF;
+    }
+    .excel-picker-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    .excel-picker-table th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: #1B365D;
+      color: #FFFFFF;
+      font-weight: 600;
+      text-align: left;
+      padding: 8px 10px;
+      border-right: 1px solid #334155;
+      border-bottom: 1px solid #334155;
+    }
+    .excel-picker-table td {
+      padding: 7px 10px;
+      border-right: 1px solid #E2E8F0;
+      border-bottom: 1px solid #E2E8F0;
+      color: #0F172A;
+      vertical-align: middle;
+    }
+    .excel-picker-table tr.row-checked td {
+      background-color: #EBF1F8;
+    }
+    .excel-picker-table tr:active td {
+      background-color: #DBEAFE;
+    }
+    .excel-row-num {
+      background: #F1F5F9 !important;
+      color: #64748B !important;
+      text-align: center;
+      font-weight: 600;
+      width: 36px;
+    }
+    .excel-mini-thumb {
+      width: 34px;
+      height: 34px;
+      border-radius: 4px;
+      object-fit: cover;
+      vertical-align: middle;
+      border: 1px solid #CBD5E1;
+    }
+    .excel-order-btn {
+      background: #F1F5F9;
+      border: 1px solid #CBD5E1;
+      border-radius: 4px;
+      padding: 2px 6px;
+      font-size: 12px;
+      color: #1B365D;
+      font-weight: 700;
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
@@ -1370,8 +1438,7 @@ const MiniXlsx = (() => {
     <v:stroke joinstyle="miter"/>
     <v:path gradientshapeok="t" o:connecttype="rect"/>
   </v:shapetype>
-  ${vmlShapes.join('
-  ')}
+  ${vmlShapes.join('\n  ')}
 </xml>`;
 
         zipEntries.push({
@@ -1381,8 +1448,7 @@ const MiniXlsx = (() => {
 
         const vmlRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  ${vmlRels.join('
-  ')}
+  ${vmlRels.join('\n  ')}
 </Relationships>`;
         zipEntries.push({
           name: `xl/drawings/_rels/vmlDrawing${sh.id}.vml.rels`,
@@ -1401,11 +1467,8 @@ const MiniXlsx = (() => {
     const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>${hasAnyVml ? '
-  <Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>' : ''}${hasAnyJpg ? '
-  <Default Extension="jpg" ContentType="image/jpeg"/>' : ''}
-  ${overrideTypes.join('
-  ')}
+  <Default Extension="xml" ContentType="application/xml"/>${hasAnyVml ? '\n  <Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>' : ''}${hasAnyJpg ? '\n  <Default Extension="jpg" ContentType="image/jpeg"/>' : ''}
+  ${overrideTypes.join('\n  ')}
 </Types>`;
 
     const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -1416,15 +1479,13 @@ const MiniXlsx = (() => {
     const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
-    ${workbookSheetsXml.join('
-    ')}
+    ${workbookSheetsXml.join('\n    ')}
   </sheets>
 </workbook>`;
 
     const wbRelsFullXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  ${workbookRelsXml.join('
-  ')}
+  ${workbookRelsXml.join('\n  ')}
 </Relationships>`;
 
     const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -1587,6 +1648,7 @@ const App = (() => {
     searchQuery: '',
     homeSearchQuery: '',
     selectedEqIds: new Set(),
+    selectedOrderIds: [],
     highlightEqId: null,
     activeObjectUrls: [],
     formMode: 'create',
@@ -2193,6 +2255,7 @@ const App = (() => {
     if (impInp) impInp.value = '';
     openModal(`
       <div class="sheet-title">全部資料管理</div>
+      <button type="button" class="sheet-item" onclick="App.closeModal(); App.openExcelPickerForAll()">☑️ 選取要輸出的設備（Excel 表格勾選編排）</button>
       <button type="button" class="sheet-item" onclick="App.closeModal(); App.exportAllDataZip()">📦 匯出手機上全部資料（.zip 含照片）</button>
       <button type="button" class="sheet-item" onclick="App.closeModal(); App.exportAllDataExcel()">📊 匯出手機上全部資料（.xlsx Excel，含點開附註看圖）</button>
       <label for="importArchiveInput" class="sheet-item" onclick="App.closeModal()" role="button">📥 匯入檔案（清單 / 資料夾 / 全機備份）</label>
@@ -2863,11 +2926,14 @@ const App = (() => {
     const eqs = await DB.getByIndex('equipments', 'checklistId', checklistId);
     openModal(`
       <div class="sheet-title">匯出清單「${escapeHtml(cl.name)}」（共 ${eqs.length} 筆）</div>
-      <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistZip('${cl.id}')">
-        📦 匯出整個清單（.zip 含照片接力包）
+      <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.openExcelPickerForChecklist('${cl.id}')">
+        ☑️ 選取要輸出的設備（Excel 表格勾選編排）
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistExcel('${cl.id}')">
-        📊 匯出 Excel 表格（.xlsx 含點開附註看圖）
+        📊 匯出整份 Excel 表格（.xlsx 含點開附註看圖）
+      </button>
+      <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistZip('${cl.id}')">
+        📦 匯出整個清單（.zip 含照片接力包）
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistHtmlReport('${cl.id}')">
         📄 匯出網頁看圖報告（.html 免安裝檢視）
@@ -3855,8 +3921,10 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
   function toggleSelectEquipment(eqId) {
     if (state.selectedEqIds.has(eqId)) {
       state.selectedEqIds.delete(eqId);
+      state.selectedOrderIds = state.selectedOrderIds.filter(id => id !== eqId);
     } else {
       state.selectedEqIds.add(eqId);
+      if (!state.selectedOrderIds.includes(eqId)) state.selectedOrderIds.push(eqId);
     }
     renderHomeResults();
   }
@@ -3872,15 +3940,21 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     });
     const allSelected = matched.length > 0 && matched.every(e => state.selectedEqIds.has(e.id));
     if (allSelected) {
+      const removeSet = new Set(matched.map(e => e.id));
       matched.forEach(e => state.selectedEqIds.delete(e.id));
+      state.selectedOrderIds = state.selectedOrderIds.filter(id => !removeSet.has(id));
     } else {
-      matched.forEach(e => state.selectedEqIds.add(e.id));
+      matched.forEach(e => {
+        state.selectedEqIds.add(e.id);
+        if (!state.selectedOrderIds.includes(e.id)) state.selectedOrderIds.push(e.id);
+      });
     }
     renderHomeResults();
   }
 
   function clearSelectedEquipments() {
     state.selectedEqIds.clear();
+    state.selectedOrderIds = [];
     renderHomeResults();
   }
 
@@ -3895,35 +3969,200 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     render();
   }
 
-  function openSelectedExportSheet() {
-    const count = state.selectedEqIds.size;
-    if (count === 0) {
+  // Excel 表格化選取與排序編排器狀態
+  let pickerPoolIds = []; // 供 Excel 表格選取器顯示的所有設備 ID 順序
+
+  async function openExcelPickerForChecklist(checklistId) {
+    const eqs = await DB.getByIndex('equipments', 'checklistId', checklistId);
+    eqs.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
+    pickerPoolIds = eqs.map(e => e.id);
+    // 預設全選該清單設備並保留順序，方便直接取消勾選不需要的列或調整上下順序
+    state.selectedEqIds = new Set(pickerPoolIds);
+    state.selectedOrderIds = [...pickerPoolIds];
+    await renderExcelPickerModal('選取要輸出的設備（Excel 表格編排）');
+  }
+
+  async function openExcelPickerForAll() {
+    const eqs = await DB.getAll('equipments');
+    eqs.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
+    pickerPoolIds = eqs.map(e => e.id);
+    await renderExcelPickerModal('選取要輸出的設備（Excel 表格編排）');
+  }
+
+  async function openSelectedExportSheet() {
+    if (state.selectedEqIds.size === 0) {
       showToast('請先勾選要匯出的設備', true);
       return;
     }
+    // 將目前勾選的設備（以及當前搜尋結果中的其餘設備）帶入 Excel 表格編排檢視
+    const allEqs = await DB.getAll('equipments');
+    const hq = state.homeSearchQuery.trim().toLowerCase();
+    let pool = [];
+    if (hq) {
+      const tokens = hq.split(/\s+/).filter(Boolean);
+      pool = allEqs.filter(e => {
+        const hay = `${e.name || ''} ${e.code || ''} ${e.location || ''} ${e.materials || ''}`.toLowerCase();
+        return tokens.every(t => hay.includes(t));
+      });
+    } else {
+      pool = allEqs.filter(e => state.selectedEqIds.has(e.id));
+    }
+    // 確保所有已勾選的項目都在池中，且依照 selectedOrderIds 排列在前方
+    const orderMap = new Map(state.selectedOrderIds.map((id, i) => [id, i]));
+    const poolMap = new Map(pool.map(e => [e.id, e]));
+    for (const id of state.selectedOrderIds) {
+      if (!poolMap.has(id)) {
+        const extra = allEqs.find(e => e.id === id);
+        if (extra) poolMap.set(id, extra);
+      }
+    }
+    const sortedPool = Array.from(poolMap.values()).sort((a, b) => {
+      const ia = orderMap.has(a.id) ? orderMap.get(a.id) : 999999;
+      const ib = orderMap.has(b.id) ? orderMap.get(b.id) : 999999;
+      if (ia !== ib) return ia - ib;
+      return (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true });
+    });
+    pickerPoolIds = sortedPool.map(e => e.id);
+    await renderExcelPickerModal('勾選與編排要輸出的設備（Excel 預覽表）');
+  }
+
+  async function renderExcelPickerModal(titleText) {
+    const allEqs = await DB.getAll('equipments');
+    const folders = await DB.getAll('folders');
+    const checklists = await DB.getAll('checklists');
+    const eqMap = new Map(allEqs.map(e => [e.id, e]));
+    const folderMap = new Map(folders.map(f => [f.id, f.name]));
+    const clMap = new Map(checklists.map(c => [c.id, c]));
+
+    const validPool = pickerPoolIds.map(id => eqMap.get(id)).filter(Boolean);
+    const checkedCount = validPool.filter(e => state.selectedEqIds.has(e.id)).length;
+    const allChecked = validPool.length > 0 && checkedCount === validPool.length;
+
+    const rowsHtml = [];
+    for (let i = 0; i < validPool.length; i++) {
+      const eq = validPool[i];
+      const isChecked = state.selectedEqIds.has(eq.id);
+      const cl = clMap.get(eq.checklistId);
+      const fName = cl ? (folderMap.get(cl.folderId) || '未分類') : '未分類';
+      const cName = cl ? cl.name : '未分類';
+      const imgIds = getEqImageIds(eq);
+
+      let thumbCell = `<span style="color:#94A3B8;font-size:12px;">無</span>`;
+      if (imgIds.length > 0) {
+        const imgRec = await DB.getById('images', imgIds[0]);
+        if (imgRec && imgRec.thumbBlob) {
+          const url = createTrackedUrl(imgRec.thumbBlob);
+          thumbCell = `<img src="${url}" class="excel-mini-thumb" alt="" />${imgIds.length > 1 ? `<span style="font-size:11px;color:#1B365D;font-weight:700;margin-left:3px;">+${imgIds.length - 1}</span>` : ''}`;
+        }
+      }
+
+      rowsHtml.push(`
+        <tr class="${isChecked ? 'row-checked' : ''}" onclick="App.togglePickerRow('${eq.id}')">
+          <td class="excel-row-num">${i + 1}</td>
+          <td style="text-align:center;">
+            <input type="checkbox" ${isChecked ? 'checked' : ''} style="width:18px;height:18px;accent-color:#1B365D;pointer-events:none;" />
+          </td>
+          <td style="text-align:center;" onclick="event.stopPropagation();">
+            <button type="button" class="excel-order-btn" title="上移一列" onclick="App.movePickerRow(${i}, -1)" ${i === 0 ? 'disabled style="opacity:0.35;"' : ''}>↑</button>
+            <button type="button" class="excel-order-btn" title="下移一列" onclick="App.movePickerRow(${i}, 1)" ${i === validPool.length - 1 ? 'disabled style="opacity:0.35;"' : ''}>↓</button>
+          </td>
+          <td><strong>${escapeHtml(eq.code || '')}</strong></td>
+          <td>${escapeHtml(eq.name || '')}</td>
+          <td>${thumbCell}</td>
+          <td>${escapeHtml(eq.location || '—')}</td>
+          <td>${escapeHtml(eq.materials || '—')}</td>
+          <td>${escapeHtml(fName)} / ${escapeHtml(cName)}</td>
+        </tr>
+      `);
+    }
+
     openModal(`
-      <div class="sheet-title">匯出已勾選的設備（共 ${count} 筆）</div>
-      <div style="font-size:14px;color:var(--text-sub);margin-bottom:14px;">
-        僅會匯出您目前勾選的 ${count} 筆設備資料：
+      <div class="sheet-title" style="margin-bottom:6px;">${escapeHtml(titleText)}</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:13px;color:var(--text-sub);">
+        <span>已勾選 <strong style="color:var(--primary);font-size:15px;">${checkedCount}</strong> / ${validPool.length} 筆（可左右滑動檢視欄位、↑↓ 調整輸出順序）</span>
+        <button type="button" class="text-link-btn" style="padding:4px 6px;" onclick="App.togglePickerSelectAll()">${allChecked ? '取消全選' : '全選全部'}</button>
       </div>
-      <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportSelectedZip()">
-        📦 匯出勾選設備（.zip 含照片接力包）
+      <div class="excel-picker-wrap">
+        <table class="excel-picker-table">
+          <thead>
+            <tr>
+              <th style="width:36px;text-align:center;">列</th>
+              <th style="width:44px;text-align:center;">選取</th>
+              <th style="width:68px;text-align:center;">排序</th>
+              <th>設備編號</th>
+              <th>設備名稱</th>
+              <th>照片</th>
+              <th>地點 / 位置</th>
+              <th>使用材料 / 規格</th>
+              <th>所屬資料夾 / 清單</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml.length > 0 ? rowsHtml.join('') : '<tr><td colspan="9" style="text-align:center;padding:24px;color:#64748B;">目前沒有可選取的設備資料</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+      <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:8px;" onclick="App.exportSelectedExcel()">
+        📊 匯出已勾選 Excel（${checkedCount} 筆，含點開附註看圖）
       </button>
-      <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportSelectedExcel()">
-        📊 匯出勾選設備 Excel（.xlsx 含點開附註看圖）
-      </button>
-      <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportSelectedHtmlReport()">
-        📄 匯出勾選設備網頁報告（.html 免安裝檢視）
-      </button>
-      <button type="button" class="btn btn-outline" style="width:100%;" onclick="App.closeModal()">取消</button>
+      <div style="display:flex;gap:8px;margin-bottom:8px;">
+        <button type="button" class="btn btn-outline" style="font-size:14px;padding:0 10px;" onclick="App.exportSelectedZip()">📦 匯出 ZIP（${checkedCount} 筆）</button>
+        <button type="button" class="btn btn-outline" style="font-size:14px;padding:0 10px;" onclick="App.exportSelectedHtmlReport()">📄 網頁報告（${checkedCount} 筆）</button>
+      </div>
+      <button type="button" class="btn btn-outline" style="width:100%;min-height:44px;" onclick="App.closeModal()">完成 / 關閉</button>
     `);
+  }
+
+  async function togglePickerRow(eqId) {
+    if (state.selectedEqIds.has(eqId)) {
+      state.selectedEqIds.delete(eqId);
+      state.selectedOrderIds = state.selectedOrderIds.filter(id => id !== eqId);
+    } else {
+      state.selectedEqIds.add(eqId);
+      // 依照目前表格的順序重建 selectedOrderIds
+      state.selectedOrderIds = pickerPoolIds.filter(id => state.selectedEqIds.has(id));
+    }
+    await renderExcelPickerModal('勾選與編排要輸出的設備（Excel 預覽表）');
+  }
+
+  async function togglePickerSelectAll() {
+    const allChecked = pickerPoolIds.length > 0 && pickerPoolIds.every(id => state.selectedEqIds.has(id));
+    if (allChecked) {
+      pickerPoolIds.forEach(id => state.selectedEqIds.delete(id));
+      state.selectedOrderIds = state.selectedOrderIds.filter(id => !pickerPoolIds.includes(id));
+    } else {
+      pickerPoolIds.forEach(id => state.selectedEqIds.add(id));
+      state.selectedOrderIds = pickerPoolIds.filter(id => state.selectedEqIds.has(id));
+    }
+    await renderExcelPickerModal('勾選與編排要輸出的設備（Excel 預覽表）');
+  }
+
+  async function movePickerRow(index, delta) {
+    const targetIdx = index + delta;
+    if (targetIdx < 0 || targetIdx >= pickerPoolIds.length) return;
+    const temp = pickerPoolIds[index];
+    pickerPoolIds[index] = pickerPoolIds[targetIdx];
+    pickerPoolIds[targetIdx] = temp;
+    state.selectedOrderIds = pickerPoolIds.filter(id => state.selectedEqIds.has(id));
+    await renderExcelPickerModal('勾選與編排要輸出的設備（Excel 預覽表）');
   }
 
   async function getSelectedEquipmentsSorted() {
     const allEqs = await DB.getAll('equipments');
-    const selected = allEqs.filter(e => state.selectedEqIds.has(e.id));
-    selected.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
-    return selected;
+    const eqMap = new Map(allEqs.map(e => [e.id, e]));
+    // 優先依照使用者在 Excel 預覽表中編排的順序輸出
+    const ordered = [];
+    const seen = new Set();
+    for (const id of state.selectedOrderIds) {
+      if (state.selectedEqIds.has(id) && eqMap.has(id) && !seen.has(id)) {
+        ordered.push(eqMap.get(id));
+        seen.add(id);
+      }
+    }
+    const remaining = allEqs
+      .filter(e => state.selectedEqIds.has(e.id) && !seen.has(e.id))
+      .sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }));
+    return [...ordered, ...remaining];
   }
 
   async function exportSelectedZip() {
@@ -4178,6 +4417,11 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     toggleSelectAllMatched,
     clearSelectedEquipments,
     openEquipmentFromSearch,
+    openExcelPickerForChecklist,
+    openExcelPickerForAll,
+    togglePickerRow,
+    togglePickerSelectAll,
+    movePickerRow,
     openSelectedExportSheet,
     exportSelectedZip,
     exportSelectedExcel,
