@@ -1541,7 +1541,7 @@ const App = (() => {
 
     subEl.style.display = 'none';
     actionsEl.innerHTML = '';
-    bottomBar.style.display = 'flex';
+    bottomBar.style.display = 'flex'; bottomInner.dataset.mode = '';
 
     if (state.view === 'folders') {
       btnBack.style.display = 'none';
@@ -1555,13 +1555,14 @@ const App = (() => {
       mainEl.innerHTML = `
         <div class="search-box">
           <span class="search-icon">🔍</span>
-          <input type="search" class="search-input" id="homeSearchInput"
+          <input type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+            class="search-input" id="homeSearchInput"
             placeholder="跨區搜尋設備（名稱、編號、地點、材料、備註）..."
             value="${escapeHtml(state.homeSearchQuery)}"
             oncompositionstart="App.onImeStart()"
-            oncompositionend="App.onImeEndHome(this.value)"
-            oninput="App.onHomeSearchInput(this.value)" />
-          <button class="search-clear" id="homeSearchClear" style="display:${state.homeSearchQuery ? 'block' : 'none'};" onclick="App.clearHomeSearch()">✕</button>
+            oncompositionend="App.onImeEndHome(event)"
+            oninput="App.onHomeSearchInput(event)" />
+          <button type="button" class="search-clear" id="homeSearchClear" style="display:${state.homeSearchQuery ? 'block' : 'none'};" onclick="App.clearHomeSearch()">✕</button>
         </div>
         <div id="homeResultsContainer"></div>
       `;
@@ -1632,13 +1633,14 @@ const App = (() => {
       mainEl.innerHTML = `
         <div class="search-box">
           <span class="search-icon">🔍</span>
-          <input type="search" class="search-input" id="eqSearchInput"
+          <input type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+            class="search-input" id="eqSearchInput"
             placeholder="搜尋設備名稱、編號或地點..."
             value="${escapeHtml(state.searchQuery)}"
             oncompositionstart="App.onImeStart()"
-            oncompositionend="App.onImeEndEq(this.value)"
-            oninput="App.onSearchInput(this.value)" />
-          <button class="search-clear" id="eqSearchClear" style="display:${state.searchQuery ? 'block' : 'none'};" onclick="App.clearEqSearch()">✕</button>
+            oncompositionend="App.onImeEndEq(event)"
+            oninput="App.onSearchInput(event)" />
+          <button type="button" class="search-clear" id="eqSearchClear" style="display:${state.searchQuery ? 'block' : 'none'};" onclick="App.clearEqSearch()">✕</button>
         </div>
         <div id="eqResultsContainer"></div>
       `;
@@ -2300,14 +2302,24 @@ const App = (() => {
     isComposingIme = true;
   }
 
-  function onImeEndHome(val) {
+  function onImeEndHome(e) {
     isComposingIme = false;
-    onHomeSearchInput(val);
+    const val = e && e.target ? e.target.value : '';
+    state.homeSearchQuery = val;
+    const clearBtn = document.getElementById('homeSearchClear');
+    if (clearBtn) clearBtn.style.display = val ? 'block' : 'none';
+    clearTimeout(homeSearchTimer);
+    renderHomeResults();
   }
 
-  function onImeEndEq(val) {
+  function onImeEndEq(e) {
     isComposingIme = false;
-    onSearchInput(val);
+    const val = e && e.target ? e.target.value : '';
+    state.searchQuery = val;
+    const clearBtn = document.getElementById('eqSearchClear');
+    if (clearBtn) clearBtn.style.display = val ? 'block' : 'none';
+    clearTimeout(eqSearchTimer);
+    renderEquipmentResults(state.checklistId);
   }
 
   async function renderEquipmentResults(checklistId) {
@@ -2368,15 +2380,16 @@ const App = (() => {
     }
   }
 
-  function onSearchInput(val) {
+  function onSearchInput(e) {
+    const val = typeof e === 'string' ? e : (e && e.target ? e.target.value : '');
     state.searchQuery = val;
     const clearBtn = document.getElementById('eqSearchClear');
     if (clearBtn) clearBtn.style.display = val ? 'block' : 'none';
-    if (isComposingIme) return;
+    if ((e && e.isComposing) || isComposingIme) return;
     clearTimeout(eqSearchTimer);
     eqSearchTimer = setTimeout(() => {
       renderEquipmentResults(state.checklistId);
-    }, 120);
+    }, 150);
   }
 
   function clearEqSearch() {
@@ -3471,15 +3484,13 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       container.innerHTML = resultsHtml;
 
       if (bottomInner) {
-        if (state.selectedEqIds.size > 0) {
-          bottomInner.innerHTML = `
-            <button type="button" class="btn btn-outline" style="flex:0.45;" onclick="App.clearSelectedEquipments()">取消 (${state.selectedEqIds.size})</button>
-            <button type="button" class="btn btn-primary" onclick="App.openSelectedExportSheet()">📤 匯出勾選設備（${state.selectedEqIds.size} 筆）</button>
-          `;
-        } else {
-          bottomInner.innerHTML = `
-            <button type="button" class="btn btn-outline" onclick="App.clearHomeSearch()">✕ 結束搜尋返回資料夾</button>
-          `;
+        const nextBottomHtml = state.selectedEqIds.size > 0
+          ? `<button type="button" class="btn btn-outline" style="flex:0.45;" onclick="App.clearSelectedEquipments()">取消 (${state.selectedEqIds.size})</button>
+             <button type="button" class="btn btn-primary" onclick="App.openSelectedExportSheet()">📤 匯出勾選設備（${state.selectedEqIds.size} 筆）</button>`
+          : `<button type="button" class="btn btn-outline" onclick="App.clearHomeSearch()">✕ 結束搜尋返回資料夾</button>`;
+        if (bottomInner.dataset.mode !== (state.selectedEqIds.size > 0 ? 'sel_' + state.selectedEqIds.size : 'searching')) {
+          bottomInner.dataset.mode = state.selectedEqIds.size > 0 ? 'sel_' + state.selectedEqIds.size : 'searching';
+          bottomInner.innerHTML = nextBottomHtml;
         }
       }
     } else {
@@ -3527,15 +3538,16 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     }
   }
 
-  function onHomeSearchInput(val) {
+  function onHomeSearchInput(e) {
+    const val = typeof e === 'string' ? e : (e && e.target ? e.target.value : '');
     state.homeSearchQuery = val;
     const clearBtn = document.getElementById('homeSearchClear');
     if (clearBtn) clearBtn.style.display = val ? 'block' : 'none';
-    if (isComposingIme) return;
+    if ((e && e.isComposing) || isComposingIme) return;
     clearTimeout(homeSearchTimer);
     homeSearchTimer = setTimeout(() => {
       renderHomeResults();
-    }, 120);
+    }, 150);
   }
 
   function clearHomeSearch() {
