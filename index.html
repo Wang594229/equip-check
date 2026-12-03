@@ -1415,6 +1415,8 @@ const MiniXlsx = (() => {
 
           const wPt = cm.width || 260;
           const hPt = cm.height || 195;
+          const colSpan = Math.max(1, Math.round(wPt / 115));
+          const rowSpan = Math.max(4, Math.round(hPt / 15));
           const shapeId = `_x0000_s${1025 + idx}`;
           vmlShapes.push(`<v:shape id="${shapeId}" type="#_x0000_t202" style="position:absolute;margin-left:60pt;margin-top:10pt;width:${wPt}pt;height:${hPt}pt;z-index:${idx + 1};visibility:hidden" fillcolor="#ffffe1" o:insetmode="auto">
   <v:fill o:relid="${relId}" o:title="photo" recolor="t" type="frame"/>
@@ -1424,7 +1426,7 @@ const MiniXlsx = (() => {
   <x:ClientData ObjectType="Note">
     <x:MoveWithCells/>
     <x:SizeWithCells/>
-    <x:Anchor>${cm.col + 1}, 15, ${cm.row}, 10, ${cm.col + 5}, 15, ${cm.row + 13}, 10</x:Anchor>
+    <x:Anchor>${cm.col + 1}, 15, ${cm.row}, 10, ${cm.col + 1 + colSpan}, 15, ${cm.row + rowSpan}, 10</x:Anchor>
     <x:AutoFill>False</x:AutoFill>
     <x:Row>${cm.row}</x:Row>
     <x:Column>${cm.col}</x:Column>
@@ -1695,6 +1697,25 @@ const App = (() => {
     });
   }
 
+  function getBlobDimensions(blob) {
+    return new Promise((resolve) => {
+      if (!blob) return resolve({ width: 4, height: 3 });
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        const w = img.naturalWidth || 4;
+        const h = img.naturalHeight || 3;
+        URL.revokeObjectURL(url);
+        resolve({ width: w, height: h });
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve({ width: 4, height: 3 });
+      };
+      img.src = url;
+    });
+  }
+
   // 建立與預覽表欄位順序完全一致的 Excel 工作表：
   // 欄位順序：設備編號 | 設備名稱 | 照片 1（點開附註看圖）... | 地點 / 位置 | 使用材料 / 規格 | 巡檢備註 | 建檔時間 | 所屬資料夾 / 清單（最後一欄）
   async function buildUnifiedExcelSheet(sheetName, items, folderMap, clMap) {
@@ -1736,13 +1757,26 @@ const App = (() => {
       for (let p = 0; p < photoSlots; p++) {
         if (p < blobs.length) {
           rowCells.push(photoSlots === 1 ? '📷 點開附註檢視照片' : `📷 照片 ${p + 1}（點開附註檢視）`);
+          const dims = await getBlobDimensions(blobs[p]);
+          const maxPt = 300;
+          let boxW = 260;
+          let boxH = 195;
+          if (dims.width > 0 && dims.height > 0) {
+            if (dims.width >= dims.height) {
+              boxW = maxPt;
+              boxH = Math.max(80, Math.round((dims.height / dims.width) * maxPt));
+            } else {
+              boxH = maxPt;
+              boxW = Math.max(80, Math.round((dims.width / dims.height) * maxPt));
+            }
+          }
           const jpegBytes = new Uint8Array(await blobs[p].arrayBuffer());
           comments.push({
             row: rowIndex0,
             col: 2 + p, // 第 3 欄起（0-based index 2）為照片欄
             jpegBytes,
-            width: 260,
-            height: 195
+            width: boxW,
+            height: boxH
           });
         } else {
           rowCells.push('無照片');
