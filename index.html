@@ -1877,6 +1877,8 @@ const App = (() => {
 
       initLightboxGestures();
       await render();
+      // 背景自動檢查同儲存庫是否有更新版的 data.zip（完全不影響離線啟動速度）
+      checkCloudDataSync(false);
     } catch (err) {
       document.getElementById('mainContainer').innerHTML = `
         <div class="empty-state">
@@ -2243,7 +2245,7 @@ const App = (() => {
           <div style="font-size:14px;color:var(--text-sub);margin-bottom:14px;">
             可將手機上所有資料夾、清單與設備紀錄一次完整匯出（支持全機 ZIP 備份或全機 Excel 總表）。
           </div>
-          <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataZip()">📦 匯出手機上全部資料（.zip 含照片完整備份）</button>
+          <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataZip()">📦 匯出雲端同步包（data.zip 含照片完整備份）</button>
           <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataExcel()">📊 匯出手機上全部資料（.xlsx Excel 總表，含點開附註看圖）</button>
           <label for="importArchiveInput" class="btn btn-outline" style="width:100%;" role="button">📥 匯入 / 還原檔案（清單 / 資料夾 / 全機備份）</label>
         </div>
@@ -2305,8 +2307,9 @@ const App = (() => {
     if (impInp) impInp.value = '';
     openModal(`
       <div class="sheet-title">全部資料管理</div>
+      <button type="button" class="sheet-item" onclick="App.closeModal(); App.checkCloudDataSync(true)">🔄 同步雲端最新資料（讀取同層 data.zip）</button>
       <button type="button" class="sheet-item" onclick="App.closeModal(); App.openExcelPickerForAll()">☑️ 選取要輸出的設備（Excel 表格勾選編排）</button>
-      <button type="button" class="sheet-item" onclick="App.closeModal(); App.exportAllDataZip()">📦 匯出手機上全部資料（.zip 含照片）</button>
+      <button type="button" class="sheet-item" onclick="App.closeModal(); App.exportAllDataZip()">📦 匯出雲端同步包（data.zip 含照片完整備份）</button>
       <button type="button" class="sheet-item" onclick="App.closeModal(); App.exportAllDataExcel()">📊 匯出手機上全部資料（.xlsx Excel，含點開附註看圖）</button>
       <label for="importArchiveInput" class="sheet-item" onclick="App.closeModal()" role="button">📥 匯入檔案（清單 / 資料夾 / 全機備份）</label>
       <button type="button" class="sheet-item" onclick="App.closeModal(); App.openSettings()">⚙️ 儲存空間統計與清理圖片</button>
@@ -3349,9 +3352,12 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         data: encoder.encode(JSON.stringify(backupData))
       });
 
+      try {
+        localStorage.setItem('equip_cloud_sync_ts', String(backupData.createdAt));
+      } catch (_) {}
       const zipBlob = MiniZip.createZip(zipEntries);
       setLoading(false);
-      triggerDownloadOrShare(zipBlob, `設備巡檢全部資料_${todayTag()}.zip`, '設備巡檢全部資料');
+      triggerDownloadOrShare(zipBlob, 'data.zip', '設備巡檢雲端同步包 (data.zip)');
     } catch (_) {
       setLoading(false);
       showToast('匯出全部資料失敗，請確認儲存空間是否足夠', true);
@@ -3751,6 +3757,11 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         }
       }
 
+      try {
+        if (backupData && backupData.createdAt) {
+          localStorage.setItem('equip_cloud_sync_ts', String(backupData.createdAt));
+        }
+      } catch (_) {}
       window._pendingRestore = null;
       setLoading(false);
       state.view = 'folders';
@@ -3760,6 +3771,108 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       setLoading(false);
       showToast('還原過程發生錯誤，請重新嘗試', true);
     }
+  }
+
+  // ==========================================================================
+  // 10-B. 雲端同層 data.zip 自動版本比對與覆蓋同步（主管開啟免手動匯入）
+  // ==========================================================================
+  async function checkCloudDataSync(isManual = false) {
+    if (isManual) {
+      setLoading(true, '正在檢查雲端 data.zip 最新資料...');
+    }
+    try {
+      const res = await fetch(`./data.zip?t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) {
+        if (isManual) {
+          setLoading(false);
+          showToast('雲端目前尚未上傳 data.zip 檔案', true);
+        }
+        return;
+      }
+
+      const buf = await res.arrayBuffer();
+      const entries = await MiniZip.parseZip(buf);
+      if (!entries['backup.json']) {
+        if (isManual) {
+          setLoading(false);
+          showToast('雲端 data.zip 格式不符（缺少 backup.json）', true);
+        }
+        return;
+      }
+
+      const backupData = JSON.parse(new TextDecoder().decode(entries['backup.json']));
+      if (backupData.type !== 'equiplist-full-backup-v1') {
+        if (isManual) {
+          setLoading(false);
+          showToast('雲端 data.zip 並非全機備份格式', true);
+        }
+        return;
+      }
+
+      const remoteTs = Number(backupData.createdAt || 0);
+      let localSyncedTs = 0;
+      try {
+        localSyncedTs = Number(localStorage.getItem('equip_cloud_sync_ts') || '0');
+      } catch (_) {}
+
+      const existingFolders = await DB.getAll('folders');
+      const existingChecklists = await DB.getAll('checklists');
+      const existingEquipments = await DB.getAll('equipments');
+      const isLocalEmpty = (
+        existingFolders.length === 0 &&
+        existingChecklists.length === 0 &&
+        existingEquipments.length === 0
+      );
+
+      // 情境 A：本機資料庫是空的（主管首次打開網址）-> 免詢問直接自動載入！
+      if (isLocalEmpty) {
+        window._pendingRestore = { entries, backupData };
+        if (!isManual) setLoading(true, '首次開啟，正在自動載入雲端設備資料...');
+        await executeFullRestore();
+        showToast(`已自動載入雲端最新資料（共 ${(backupData.equipments || []).length} 筆設備）`);
+        return;
+      }
+
+      if (isManual) setLoading(false);
+
+      // 情境 B：雲端版本時間比本機上次同步時間新 -> 彈出確認框詢問是否覆蓋更新
+      if (remoteTs > localSyncedTs || isManual) {
+        const isNewer = remoteTs > localSyncedTs;
+        window._pendingRestore = { entries, backupData };
+        openModal(`
+          <div class="sheet-title">${isNewer ? '偵測到雲端有較新設備資料' : '雲端資料已是最新版本'}</div>
+          <div style="font-size:15px;color:var(--text-sub);margin-bottom:18px;">
+            雲端檔案時間：<strong>${formatDate(remoteTs)}</strong><br>
+            內含：<strong>${(backupData.folders || []).length} 資料夾、${(backupData.checklists || []).length} 清單、${(backupData.equipments || []).length} 筆設備</strong>。<br><br>
+            ${isNewer
+              ? '點擊「立即覆蓋更新」將以雲端最新資料取代本機舊資料（不會產生重複項目）。'
+              : '您目前手機上的版本已經與雲端同步，若仍要重新載入覆蓋請點擊下方按鈕。'}
+          </div>
+          <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.executeFullRestore()">
+            🔄 立即覆蓋更新
+          </button>
+          ${isNewer
+            ? `<button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.skipCloudVersion(${remoteTs})">略過此版本（不再提示）</button>`
+            : ''}
+          <button type="button" class="btn btn-outline" style="width:100%;" onclick="App.closeModal()">關閉</button>
+        `);
+      }
+      // 情境 C：remoteTs <= localSyncedTs 且非手動檢查 -> 完全靜默，不打擾使用者！
+    } catch (_) {
+      if (isManual) {
+        setLoading(false);
+        showToast('無法連線至雲端檢查更新，請確認網路狀態', true);
+      }
+    }
+  }
+
+  function skipCloudVersion(ts) {
+    try {
+      localStorage.setItem('equip_cloud_sync_ts', String(ts));
+    } catch (_) {}
+    window._pendingRestore = null;
+    closeModal();
+    showToast('已略過此雲端版本');
   }
 
   // ==========================================================================
@@ -4456,6 +4569,8 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     executeChecklistImport,
     executeFolderImport,
     executeFullRestore,
+    checkCloudDataSync,
+    skipCloudVersion,
     cleanupUnusedImages,
     clearHomeSearch,
     clearEqSearch,
