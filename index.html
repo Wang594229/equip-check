@@ -2308,9 +2308,9 @@ const App = (() => {
           <div style="font-size:14px;color:var(--text-sub);margin-bottom:14px;">
             可將手機上所有資料夾、清單與設備紀錄一次完整匯出（支持全機 ZIP 備份或全機 Excel 總表）。
           </div>
-          <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataZip()">📦 匯出雲端同步包</button>
-          <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataExcel()">📊 匯出手機上全部資料</button>
-          <label for="importArchiveInput" class="btn btn-outline" style="width:100%;" role="button">📥 匯入 / 還原檔案</label>
+          <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataZip()">📦 匯出雲端同步包ZIP</button>
+          <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataExcel()">📊 匯出手機上全部資料(Excel)</button>
+          <label for="importArchiveInput" class="btn btn-outline" style="width:100%;" role="button">📥 匯入 / 還原檔案ZIP</label>
         </div>
 
         <div class="sheet-title" style="font-size:16px;">本機儲存空間統計</div>
@@ -4335,7 +4335,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         </table>
       </div>
       <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:8px;" onclick="App.exportSelectedExcel()">
-        📊 匯出已勾選 Excel（${checkedCount} 筆，與預覽表同格式）
+        📊 匯出已勾選 Excel（${checkedCount} 筆）
       </button>
       <div style="display:flex;gap:8px;margin-bottom:8px;">
         <button type="button" class="btn btn-outline" style="font-size:14px;padding:0 10px;" onclick="App.exportSelectedZip()">📦 匯出 ZIP（${checkedCount} 筆）</button>
