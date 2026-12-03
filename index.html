@@ -2308,9 +2308,9 @@ const App = (() => {
           <div style="font-size:14px;color:var(--text-sub);margin-bottom:14px;">
             可將手機上所有資料夾、清單與設備紀錄一次完整匯出（支持全機 ZIP 備份或全機 Excel 總表）。
           </div>
-          <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataZip()">📦 匯出雲端同步包ZIP</button>
-          <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataExcel()">📊 匯出手機上全部資料(Excel)</button>
-          <label for="importArchiveInput" class="btn btn-outline" style="width:100%;" role="button">📥 匯入 / 還原檔案ZIP</label>
+          <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataZip()">📦 匯出雲端同步包（data.zip 含照片完整備份）</button>
+          <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataExcel()">📊 匯出手機上全部資料（.xlsx Excel 總表，含點開附註看圖）</button>
+          <label for="importArchiveInput" class="btn btn-outline" style="width:100%;" role="button">📥 匯入 / 還原檔案（清單 / 資料夾 / 全機備份）</label>
         </div>
 
         <div class="sheet-title" style="font-size:16px;">本機儲存空間統計</div>
@@ -2370,11 +2370,11 @@ const App = (() => {
     if (impInp) impInp.value = '';
     openModal(`
       <div class="sheet-title">全部資料管理</div>
-      <button type="button" class="sheet-item" onclick="App.closeModal(); App.checkCloudDataSync(true)">🔄 同步雲端最新資料</button>
-      <button type="button" class="sheet-item" onclick="App.closeModal(); App.openExcelPickerForAll()">☑️ 選取要輸出的設備</button>
-      <button type="button" class="sheet-item" onclick="App.closeModal(); App.exportAllDataZip()">📦 匯出雲端同步包</button>
-      <button type="button" class="sheet-item" onclick="App.closeModal(); App.exportAllDataExcel()">📊 匯出手機上全部資料</button>
-      <label for="importArchiveInput" class="sheet-item" onclick="App.closeModal()" role="button">📥 匯入檔案</label>
+      <button type="button" class="sheet-item" onclick="App.closeModal(); App.checkCloudDataSync(true)">🔄 同步雲端最新資料（讀取同層 data.zip）</button>
+      <button type="button" class="sheet-item" onclick="App.closeModal(); App.openExcelPickerForAll()">☑️ 選取要輸出的設備（Excel 表格勾選編排）</button>
+      <button type="button" class="sheet-item" onclick="App.closeModal(); App.exportAllDataZip()">📦 匯出雲端同步包（data.zip 含照片完整備份）</button>
+      <button type="button" class="sheet-item" onclick="App.closeModal(); App.exportAllDataExcel()">📊 匯出手機上全部資料（.xlsx Excel，含點開附註看圖）</button>
+      <label for="importArchiveInput" class="sheet-item" onclick="App.closeModal()" role="button">📥 匯入檔案（清單 / 資料夾 / 全機備份）</label>
       <button type="button" class="sheet-item" onclick="App.closeModal(); App.openSettings()">⚙️ 儲存空間統計與清理圖片</button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-top:12px;" onclick="App.closeModal()">關閉</button>
     `);
@@ -3048,16 +3048,16 @@ const App = (() => {
     openModal(`
       <div class="sheet-title">匯出清單「${escapeHtml(cl.name)}」（共 ${eqs.length} 筆）</div>
       <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.openExcelPickerForChecklist('${cl.id}')">
-        ☑️ 選取要輸出的設備
+        ☑️ 選取要輸出的設備（Excel 表格勾選編排）
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistExcel('${cl.id}')">
-        📊 匯出整份 Excel 表格
+        📊 匯出整份 Excel 表格（.xlsx 含點開附註看圖）
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistZip('${cl.id}')">
-        📦 匯出整個清單
+        📦 匯出整個清單（.zip 含照片接力包）
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistHtmlReport('${cl.id}')">
-        📄 匯出網頁看圖報告
+        📄 匯出網頁看圖報告（.zip 可傳 LINE 檢視）
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;" onclick="App.closeModal()">取消</button>
     `);
@@ -3251,10 +3251,10 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         內含 <strong>${checklists.length} 份清單</strong>、共 <strong>${totalEqs} 筆設備</strong>：
       </div>
       <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportFolderZip('${folder.id}')">
-        📦 匯出整個資料夾
+        📦 匯出整個資料夾（.zip 含所有照片與清單）
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportFolderExcel('${folder.id}')">
-        📊 匯出整個資料夾 Excel
+        📊 匯出整個資料夾 Excel（.xlsx 多分頁，含點開附註看圖）
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;" onclick="App.closeModal()">取消</button>
     `);
@@ -3420,7 +3420,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       } catch (_) {}
       const zipBlob = MiniZip.createZip(zipEntries);
       setLoading(false);
-      triggerDownloadOrShare(zipBlob, 'data.zip', '設備巡檢雲端同步包');
+      triggerDownloadOrShare(zipBlob, 'data.zip', '設備巡檢雲端同步包 (data.zip)');
     } catch (_) {
       setLoading(false);
       showToast('匯出全部資料失敗，請確認儲存空間是否足夠', true);
@@ -3428,7 +3428,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
   }
 
   async function exportAllDataExcel() {
-    setLoading(true, '正在產生全部資料 Excel 總表...');
+    setLoading(true, '正在產生全部資料 Excel 總表（內含點開附註看圖）...');
     try {
       const folders = await DB.getAll('folders');
       const checklists = await DB.getAll('checklists');
@@ -4208,7 +4208,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     pickerPoolIds = eqs.map(e => e.id);
     state.selectedEqIds = new Set(pickerPoolIds);
     state.selectedOrderIds = [...pickerPoolIds];
-    await renderExcelPickerModal('選取要輸出的設備');
+    await renderExcelPickerModal('選取要輸出的設備（Excel 表格編排）');
   }
 
   async function openExcelPickerForAll() {
@@ -4217,7 +4217,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     const rawEqs = await DB.getAll('equipments');
     const eqs = sortEquipmentsByFolderAndChecklist(rawEqs, folders, checklists);
     pickerPoolIds = eqs.map(e => e.id);
-    await renderExcelPickerModal('選取要輸出的設備');
+    await renderExcelPickerModal('選取要輸出的設備（Excel 表格編排）');
   }
 
   async function openSelectedExportSheet() {
@@ -4335,7 +4335,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         </table>
       </div>
       <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:8px;" onclick="App.exportSelectedExcel()">
-        📊 匯出已勾選 Excel（${checkedCount} 筆）
+        📊 匯出已勾選 Excel（${checkedCount} 筆，與預覽表同格式）
       </button>
       <div style="display:flex;gap:8px;margin-bottom:8px;">
         <button type="button" class="btn btn-outline" style="font-size:14px;padding:0 10px;" onclick="App.exportSelectedZip()">📦 匯出 ZIP（${checkedCount} 筆）</button>
