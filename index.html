@@ -3808,11 +3808,13 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     }
   }
 
-  async function executeFullRestore() {
+  async function executeFullRestore(silent = false) {
     const pending = window._pendingRestore;
     if (!pending) return;
-    closeModal();
-    setLoading(true, '正在還原全部資料與照片...');
+    if (!silent) {
+      closeModal();
+      setLoading(true, '正在還原全部資料與照片...');
+    }
 
     try {
       const { entries, backupData } = pending;
@@ -3851,13 +3853,17 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         }
       } catch (_) {}
       window._pendingRestore = null;
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+        showToast('全部資料還原成功！');
+      }
       state.view = 'folders';
-      showToast('全部資料還原成功！');
       render();
     } catch (_) {
-      setLoading(false);
-      showToast('還原過程發生錯誤，請重新嘗試', true);
+      if (!silent) {
+        setLoading(false);
+        showToast('還原過程發生錯誤，請重新嘗試', true);
+      }
     }
   }
 
@@ -3912,11 +3918,10 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         existingEquipments.length === 0
       );
 
-      // 情境 A：本機資料庫是空的（主管首次打開網址）-> 免詢問直接自動載入！
+      // 情境 A：本機資料庫是空的（主管首次打開網址）-> 背景靜默自動載入，不顯示黑底遮罩！
       if (isLocalEmpty) {
         window._pendingRestore = { entries, backupData };
-        if (!isManual) setLoading(true, '首次開啟，正在自動載入雲端設備資料...');
-        await executeFullRestore();
+        await executeFullRestore(!isManual);
         showToast(`已自動載入雲端最新資料（共 ${(backupData.equipments || []).length} 筆設備）`);
         return;
       }
