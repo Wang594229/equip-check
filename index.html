@@ -1890,6 +1890,12 @@ const App = (() => {
 
   function closeModal() {
     document.getElementById('modalBackdrop').classList.remove('open');
+    if (state.isPickerModalOpen) {
+      state.isPickerModalOpen = false;
+      state.selectedEqIds.clear();
+      state.selectedOrderIds = [];
+      if (state.view === 'folders') renderHomeResults();
+    }
   }
 
   function closeModalOnBackdrop(e) {
@@ -4110,7 +4116,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       if (bottomInner) {
         if (state.selectedEqIds.size > 0) {
           bottomInner.innerHTML = `
-            <button type="button" class="btn btn-outline" style="flex:0.6;" onclick="App.openFolderForm()">＋ 資料夾</button>
+            <button type="button" class="btn btn-outline" style="flex:0.45;" onclick="App.clearSelectedEquipments()">✕ 清除</button>
             <button type="button" class="btn btn-primary" onclick="App.openSelectedExportSheet()">📤 匯出已勾選（${state.selectedEqIds.size} 筆）</button>
           `;
         } else {
@@ -4253,6 +4259,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
   }
 
   async function renderExcelPickerModal(titleText) {
+    state.isPickerModalOpen = true;
     const allEqs = await DB.getAll('equipments');
     const folders = await DB.getAll('folders');
     const checklists = await DB.getAll('checklists');
@@ -4401,6 +4408,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
   }
 
   async function exportSelectedZip() {
+    state.isPickerModalOpen = false;
     closeModal();
     setLoading(true, '正在打包勾選的設備與照片...');
     try {
@@ -4466,6 +4474,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
   }
 
   async function exportSelectedExcel() {
+    state.isPickerModalOpen = false;
     closeModal();
     setLoading(true, '正在產生勾選設備 Excel 表格（內含點開附註看圖）...');
     try {
@@ -4488,6 +4497,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
   }
 
   async function exportSelectedHtmlReport() {
+    state.isPickerModalOpen = false;
     closeModal();
     setLoading(true, '正在生成勾選設備網頁看圖報告...');
     try {
