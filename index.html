@@ -1983,7 +1983,7 @@ const App = (() => {
           <span class="search-icon">🔍</span>
           <input type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
             class="search-input" id="homeSearchInput"
-            placeholder="跨區搜尋設備（名稱、編號、地點、材料）..."
+            placeholder="搜尋設備名稱、編號或地點..."
             value="${escapeHtml(state.homeSearchQuery)}"
             oninput="App.onHomeSearchInput(event)"
             oncompositionend="App.onHomeSearchInput(event, true)"
@@ -2061,7 +2061,7 @@ const App = (() => {
           <span class="search-icon">🔍</span>
           <input type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
             class="search-input" id="eqSearchInput"
-            placeholder="搜尋設備名稱、編號、地點或材料..."
+            placeholder="搜尋此清單設備..."
             value="${escapeHtml(state.searchQuery)}"
             oninput="App.onSearchInput(event)"
             oncompositionend="App.onSearchInput(event, true)"
@@ -2134,17 +2134,17 @@ const App = (() => {
       mainEl.innerHTML = `
         <div class="form-photo-box" style="display:block;">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-            <div style="font-weight:600;font-size:15px;">現場設備照片（已選 <strong>${currentImgIds.length}</strong> 張，可放多張）</div>
+            <div style="font-weight:600;font-size:15px;">現場設備照片（已選 <strong>${currentImgIds.length}</strong> 張）</div>
           </div>
           ${photoGridHtml}
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <label for="cameraInput" class="btn btn-outline" style="min-height:44px;font-size:14px;padding:0 12px;" role="button">📷 拍照新增</label>
-            <label for="galleryInput" class="btn btn-outline" style="min-height:44px;font-size:14px;padding:0 12px;" role="button">🖼️ 從相簿新增（可多選）</label>
+            <label for="galleryInput" class="btn btn-outline" style="min-height:44px;font-size:14px;padding:0 12px;" role="button">🖼️ 從相簿選擇</label>
           </div>
         </div>
 
         <div class="form-group">
-          <label class="form-label">設備編號（自動產生，可微調）</label>
+          <label class="form-label">設備編號</label>
           <input type="text" class="form-control" id="fldCode" value="${escapeHtml(state.formData.code)}" oninput="App.onFormFieldChange('code', this.value)" />
         </div>
 
@@ -2223,7 +2223,7 @@ const App = (() => {
           bigPhotoHtml = `
             <div class="detail-photo-wrap" onclick="App.openLightbox('${activeItem.fullUrl}', '${escapeHtml(eq.code)} ${escapeHtml(eq.name)}（${activeIdx + 1}/${resolvedUrls.length}）')">
               <img src="${activeItem.fullUrl}" alt="設備大圖" />
-              <span class="zoom-badge">🔍 點擊全螢幕縮放（${activeIdx + 1}/${resolvedUrls.length} 張）</span>
+              <span class="zoom-badge">🔍 ${activeIdx + 1} / ${resolvedUrls.length}</span>
             </div>
             ${stripHtml}
           `;
@@ -2234,7 +2234,7 @@ const App = (() => {
         ${bigPhotoHtml}
         <div class="stat-box">
           <div class="detail-row">
-            <div class="detail-label">設備編號（點擊一鍵複製）</div>
+            <div class="detail-label">設備編號</div>
             <button type="button" class="copy-code-btn" onclick="App.copyText('${escapeHtml(eq.code)}')">
               <span>${escapeHtml(eq.code)}</span>
               <span style="font-size:13px;font-weight:500;">📋 複製</span>
@@ -2274,7 +2274,7 @@ const App = (() => {
 
     else if (state.view === 'settings') {
       btnBack.style.display = 'inline-flex';
-      titleEl.textContent = '全部匯出與空間清理';
+      titleEl.textContent = '備份與空間管理';
       bottomBar.style.display = 'none';
 
       const folders = await DB.getAll('folders');
@@ -2303,23 +2303,23 @@ const App = (() => {
       if (impInp) impInp.value = '';
 
       mainEl.innerHTML = `
-        <div class="sheet-title" style="font-size:16px;">匯出手機上全部資料</div>
+        <div class="sheet-title" style="font-size:16px;">資料備份與匯出</div>
         <div class="stat-box">
           <div style="font-size:14px;color:var(--text-sub);margin-bottom:14px;">
-            可將手機上所有資料夾、清單與設備紀錄一次完整匯出（支持全機 ZIP 備份或全機 Excel 總表）。
+            可將所有資料夾、清單與設備紀錄完整匯出成備份檔或 Excel 總表。
           </div>
-          <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataZip()">📦 匯出雲端同步包（data.zip 含照片完整備份）</button>
-          <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataExcel()">📊 匯出手機上全部資料（.xlsx Excel 總表，含點開附註看圖）</button>
-          <label for="importArchiveInput" class="btn btn-outline" style="width:100%;" role="button">📥 匯入 / 還原檔案（清單 / 資料夾 / 全機備份）</label>
+          <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataZip()">📦 匯出完整備份檔</button>
+          <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportAllDataExcel()">📊 匯出 Excel 總表</button>
+          <label for="importArchiveInput" class="btn btn-outline" style="width:100%;" role="button">📥 匯入備份或清單</label>
         </div>
 
-        <div class="sheet-title" style="font-size:16px;">本機儲存空間統計</div>
+        <div class="sheet-title" style="font-size:16px;">儲存空間統計</div>
         <div class="stat-box">
-          <div class="stat-row"><span>資料規模</span><span>${folders.length} 資料夾 / ${checklists.length} 清單 / ${equipments.length} 設備</span></div>
-          <div class="stat-row"><span>照片佔用總空間</span><span>${formatBytes(totalMediaBytes)}（共 ${images.length} 張）</span></div>
-          <div class="stat-row"><span>未使用的圖片</span><span style="color:${unusedImageCount > 0 ? 'var(--danger)' : 'inherit'}">${unusedImageCount} 張（${formatBytes(unusedImageBytes)}）</span></div>
+          <div class="stat-row"><span>目前資料量</span><span>${folders.length} 資料夾 / ${checklists.length} 清單 / ${equipments.length} 設備</span></div>
+          <div class="stat-row"><span>照片佔用空間</span><span>${formatBytes(totalMediaBytes)}（共 ${images.length} 張）</span></div>
+          <div class="stat-row"><span>可清理的暫存圖片</span><span style="color:${unusedImageCount > 0 ? 'var(--danger)' : 'inherit'}">${unusedImageCount} 張（${formatBytes(unusedImageBytes)}）</span></div>
         </div>
-        <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:24px;" onclick="App.cleanupUnusedImages()">🧹 一鍵清理未使用的圖片</button>
+        <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:24px;" onclick="App.cleanupUnusedImages()">🧹 清理暫存圖片</button>
       `;
     }
   }
@@ -2369,13 +2369,13 @@ const App = (() => {
     const impInp = document.getElementById('importArchiveInput');
     if (impInp) impInp.value = '';
     openModal(`
-      <div class="sheet-title">全部資料管理</div>
-      <button type="button" class="sheet-item" onclick="App.closeModal(); App.checkCloudDataSync(true)">🔄 同步雲端最新資料（讀取同層 data.zip）</button>
-      <button type="button" class="sheet-item" onclick="App.closeModal(); App.openExcelPickerForAll()">☑️ 選取要輸出的設備（Excel 表格勾選編排）</button>
-      <button type="button" class="sheet-item" onclick="App.closeModal(); App.exportAllDataZip()">📦 匯出雲端同步包（data.zip 含照片完整備份）</button>
-      <button type="button" class="sheet-item" onclick="App.closeModal(); App.exportAllDataExcel()">📊 匯出手機上全部資料（.xlsx Excel，含點開附註看圖）</button>
-      <label for="importArchiveInput" class="sheet-item" onclick="App.closeModal()" role="button">📥 匯入檔案（清單 / 資料夾 / 全機備份）</label>
-      <button type="button" class="sheet-item" onclick="App.closeModal(); App.openSettings()">⚙️ 儲存空間統計與清理圖片</button>
+      <div class="sheet-title">資料管理</div>
+      <button type="button" class="sheet-item" onclick="App.closeModal(); App.checkCloudDataSync(true)">🔄 同步雲端最新資料</button>
+      <button type="button" class="sheet-item" onclick="App.closeModal(); App.exportAllDataExcel()">📊 匯出 Excel 總表</button>
+      <button type="button" class="sheet-item" onclick="App.closeModal(); App.openExcelPickerForAll()">☑️ 自選設備匯出 Excel</button>
+      <button type="button" class="sheet-item" onclick="App.closeModal(); App.exportAllDataZip()">📦 匯出完整備份檔</button>
+      <label for="importArchiveInput" class="sheet-item" onclick="App.closeModal()" role="button">📥 匯入備份或清單</label>
+      <button type="button" class="sheet-item" onclick="App.closeModal(); App.openSettings()">⚙️ 空間統計與清理</button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-top:12px;" onclick="App.closeModal()">關閉</button>
     `);
   }
@@ -3046,18 +3046,18 @@ const App = (() => {
     const cl = await DB.getById('checklists', checklistId);
     const eqs = await DB.getByIndex('equipments', 'checklistId', checklistId);
     openModal(`
-      <div class="sheet-title">匯出清單「${escapeHtml(cl.name)}」（共 ${eqs.length} 筆）</div>
-      <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.openExcelPickerForChecklist('${cl.id}')">
-        ☑️ 選取要輸出的設備（Excel 表格勾選編排）
+      <div class="sheet-title">匯出「${escapeHtml(cl.name)}」（共 ${eqs.length} 筆）</div>
+      <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistExcel('${cl.id}')">
+        📊 匯出整份 Excel
       </button>
-      <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistExcel('${cl.id}')">
-        📊 匯出整份 Excel 表格（.xlsx 含點開附註看圖）
+      <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.openExcelPickerForChecklist('${cl.id}')">
+        ☑️ 自選設備匯出 Excel
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistZip('${cl.id}')">
-        📦 匯出整個清單（.zip 含照片接力包）
+        📦 匯出清單備份檔
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportChecklistHtmlReport('${cl.id}')">
-        📄 匯出網頁看圖報告（.zip 可傳 LINE 檢視）
+        📄 產生網頁巡檢報告
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;" onclick="App.closeModal()">取消</button>
     `);
@@ -3250,11 +3250,11 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       <div style="font-size:14px;color:var(--text-sub);margin-bottom:14px;">
         內含 <strong>${checklists.length} 份清單</strong>、共 <strong>${totalEqs} 筆設備</strong>：
       </div>
-      <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportFolderZip('${folder.id}')">
-        📦 匯出整個資料夾（.zip 含所有照片與清單）
+      <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.exportFolderExcel('${folder.id}')">
+        📊 匯出資料夾 Excel
       </button>
-      <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportFolderExcel('${folder.id}')">
-        📊 匯出整個資料夾 Excel（.xlsx 多分頁，含點開附註看圖）
+      <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.exportFolderZip('${folder.id}')">
+        📦 匯出資料夾備份檔
       </button>
       <button type="button" class="btn btn-outline" style="width:100%;" onclick="App.closeModal()">取消</button>
     `);
@@ -3420,7 +3420,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       } catch (_) {}
       const zipBlob = MiniZip.createZip(zipEntries);
       setLoading(false);
-      triggerDownloadOrShare(zipBlob, 'data.zip', '設備巡檢雲端同步包 (data.zip)');
+      triggerDownloadOrShare(zipBlob, 'data.zip', '設備巡檢完整備份');
     } catch (_) {
       setLoading(false);
       showToast('匯出全部資料失敗，請確認儲存空間是否足夠', true);
@@ -3489,7 +3489,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         setLoading(false);
         window._pendingRestore = { entries, backupData };
         openModal(`
-          <div class="sheet-title">偵測到「全部資料完整包」</div>
+          <div class="sheet-title">匯入完整備份檔</div>
           <div style="font-size:15px;color:var(--text-sub);margin-bottom:18px;">
             匯出時間：<strong>${formatDate(backupData.createdAt)}</strong><br>
             內含：<strong>${backupData.folders.length} 資料夾、${backupData.checklists.length} 清單、${backupData.equipments.length} 筆設備</strong>。<br><br>
@@ -3514,7 +3514,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         setLoading(false);
         window._pendingFolderImport = { entries, fManifest };
         openModal(`
-          <div class="sheet-title">偵測到「整個資料夾」：${escapeHtml(fManifest.folder.name)}</div>
+          <div class="sheet-title">匯入資料夾：${escapeHtml(fManifest.folder.name)}</div>
           <div style="font-size:15px;color:var(--text-sub);margin-bottom:16px;">
             內含 <strong>${fManifest.checklists.length} 份清單</strong>、共 <strong>${totalEq} 筆設備</strong>。<br>
             匯入後將自動建立此資料夾並還原內部所有清單與照片。
@@ -3566,7 +3566,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       throw new Error('UNKNOWN_ARCHIVE');
     } catch (_) {
       setLoading(false);
-      showToast('這個檔案似乎不完整或不是本工具匯出的 ZIP 檔', true);
+      showToast('無法讀取此檔案，請確認是否為正確的備份檔', true);
     }
   }
 
@@ -3841,14 +3841,14 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
   // ==========================================================================
   async function checkCloudDataSync(isManual = false) {
     if (isManual) {
-      setLoading(true, '正在檢查雲端 data.zip 最新資料...');
+      setLoading(true, '正在檢查雲端最新資料...');
     }
     try {
       const res = await fetch(`./data.zip?t=${Date.now()}`, { cache: 'no-store' });
       if (!res.ok) {
         if (isManual) {
           setLoading(false);
-          showToast('雲端目前尚未上傳 data.zip 檔案', true);
+          showToast('雲端目前尚未有同步資料', true);
         }
         return;
       }
@@ -3903,16 +3903,16 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         const isNewer = remoteTs > localSyncedTs;
         window._pendingRestore = { entries, backupData };
         openModal(`
-          <div class="sheet-title">${isNewer ? '偵測到雲端有較新設備資料' : '雲端資料已是最新版本'}</div>
+          <div class="sheet-title">${isNewer ? '有最新的設備資料可更新' : '目前已是最新資料'}</div>
           <div style="font-size:15px;color:var(--text-sub);margin-bottom:18px;">
-            雲端檔案時間：<strong>${formatDate(remoteTs)}</strong><br>
-            內含：<strong>${(backupData.folders || []).length} 資料夾、${(backupData.checklists || []).length} 清單、${(backupData.equipments || []).length} 筆設備</strong>。<br><br>
+            更新時間：<strong>${formatDate(remoteTs)}</strong><br>
+            資料內容：<strong>${(backupData.folders || []).length} 資料夾、${(backupData.checklists || []).length} 清單、${(backupData.equipments || []).length} 筆設備</strong><br><br>
             ${isNewer
-              ? '點擊「立即覆蓋更新」將以雲端最新資料取代本機舊資料（不會產生重複項目）。'
-              : '您目前手機上的版本已經與雲端同步，若仍要重新載入覆蓋請點擊下方按鈕。'}
+              ? '是否立即同步雲端最新資料？'
+              : '您手機上的資料已是最新版本，若需重新載入請點擊下方按鈕。'}
           </div>
           <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="App.executeFullRestore()">
-            🔄 立即覆蓋更新
+            🔄 立即更新
           </button>
           ${isNewer
             ? `<button type="button" class="btn btn-outline" style="width:100%;margin-bottom:10px;" onclick="App.skipCloudVersion(${remoteTs})">略過此版本（不再提示）</button>`
@@ -4208,7 +4208,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     pickerPoolIds = eqs.map(e => e.id);
     state.selectedEqIds = new Set(pickerPoolIds);
     state.selectedOrderIds = [...pickerPoolIds];
-    await renderExcelPickerModal('選取要輸出的設備（Excel 表格編排）');
+    await renderExcelPickerModal('自選設備匯出');
   }
 
   async function openExcelPickerForAll() {
@@ -4217,7 +4217,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     const rawEqs = await DB.getAll('equipments');
     const eqs = sortEquipmentsByFolderAndChecklist(rawEqs, folders, checklists);
     pickerPoolIds = eqs.map(e => e.id);
-    await renderExcelPickerModal('選取要輸出的設備（Excel 表格編排）');
+    await renderExcelPickerModal('自選設備匯出');
   }
 
   async function openSelectedExportSheet() {
@@ -4249,7 +4249,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     const sortedPool = sortEquipmentsByFolderAndChecklist(Array.from(poolMap.values()), folders, checklists);
     pickerPoolIds = sortedPool.map(e => e.id);
     state.selectedOrderIds = pickerPoolIds.filter(id => state.selectedEqIds.has(id));
-    await renderExcelPickerModal('勾選與編排要輸出的設備（Excel 預覽表）');
+    await renderExcelPickerModal('自選設備匯出');
   }
 
   async function renderExcelPickerModal(titleText) {
@@ -4308,7 +4308,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     openModal(`
       <div class="sheet-title" style="margin-bottom:6px;">${escapeHtml(titleText)}</div>
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:13px;color:var(--text-sub);">
-        <span>已勾選 <strong style="color:var(--primary);font-size:15px;">${checkedCount}</strong> / ${validPool.length} 筆（匯出欄位與此表完全一致，↑↓ 可微調順序）</span>
+        <span>已選取 <strong style="color:var(--primary);font-size:15px;">${checkedCount}</strong> / ${validPool.length} 筆（點 ↑↓ 可調整順序）</span>
         <button type="button" class="text-link-btn" style="padding:4px 6px;" onclick="App.togglePickerSelectAll()">${allChecked ? '取消全選' : '全選全部'}</button>
       </div>
       <div class="excel-picker-wrap">
@@ -4335,11 +4335,11 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         </table>
       </div>
       <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:8px;" onclick="App.exportSelectedExcel()">
-        📊 匯出已勾選 Excel（${checkedCount} 筆，與預覽表同格式）
+        📊 匯出已選取 Excel（${checkedCount} 筆）
       </button>
       <div style="display:flex;gap:8px;margin-bottom:8px;">
-        <button type="button" class="btn btn-outline" style="font-size:14px;padding:0 10px;" onclick="App.exportSelectedZip()">📦 匯出 ZIP（${checkedCount} 筆）</button>
-        <button type="button" class="btn btn-outline" style="font-size:14px;padding:0 10px;" onclick="App.exportSelectedHtmlReport()">📄 網頁報告包（${checkedCount} 筆）</button>
+        <button type="button" class="btn btn-outline" style="font-size:14px;padding:0 10px;" onclick="App.exportSelectedZip()">📦 匯出備份檔（${checkedCount} 筆）</button>
+        <button type="button" class="btn btn-outline" style="font-size:14px;padding:0 10px;" onclick="App.exportSelectedHtmlReport()">📄 網頁報告（${checkedCount} 筆）</button>
       </div>
       <button type="button" class="btn btn-outline" style="width:100%;min-height:44px;" onclick="App.closeModal()">完成 / 關閉</button>
     `);
@@ -4354,7 +4354,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       // 依照目前表格的順序重建 selectedOrderIds
       state.selectedOrderIds = pickerPoolIds.filter(id => state.selectedEqIds.has(id));
     }
-    await renderExcelPickerModal('勾選與編排要輸出的設備（Excel 預覽表）');
+    await renderExcelPickerModal('自選設備匯出');
   }
 
   async function togglePickerSelectAll() {
@@ -4366,7 +4366,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       pickerPoolIds.forEach(id => state.selectedEqIds.add(id));
       state.selectedOrderIds = pickerPoolIds.filter(id => state.selectedEqIds.has(id));
     }
-    await renderExcelPickerModal('勾選與編排要輸出的設備（Excel 預覽表）');
+    await renderExcelPickerModal('自選設備匯出');
   }
 
   async function movePickerRow(index, delta) {
@@ -4376,7 +4376,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     pickerPoolIds[index] = pickerPoolIds[targetIdx];
     pickerPoolIds[targetIdx] = temp;
     state.selectedOrderIds = pickerPoolIds.filter(id => state.selectedEqIds.has(id));
-    await renderExcelPickerModal('勾選與編排要輸出的設備（Excel 預覽表）');
+    await renderExcelPickerModal('自選設備匯出');
   }
 
   async function getSelectedEquipmentsSorted() {
