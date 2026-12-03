@@ -1658,6 +1658,7 @@ const App = (() => {
       name: '',
       location: '',
       materials: '',
+      stock: '',
       note: ''
     },
     formDirty: false
@@ -1716,7 +1717,7 @@ const App = (() => {
     for (let p = 1; p <= photoSlots; p++) {
       headerRow.push(photoSlots === 1 ? '照片（點開附註看圖）' : `照片 ${p}（點開附註看圖）`);
     }
-    headerRow.push('地點 / 位置', '使用材料 / 規格', '巡檢備註', '建檔時間', '所屬資料夾 / 清單');
+    headerRow.push('地點 / 位置', '使用材料 / 規格', '庫存', '巡檢備註', '建檔時間', '所屬資料夾 / 清單');
 
     const rows = [headerRow];
     const comments = [];
@@ -1751,6 +1752,7 @@ const App = (() => {
       rowCells.push(
         eq.location || '',
         eq.materials || '',
+        eq.stock || '',
         eq.note || '',
         formatDate(eq.createdAt),
         folderChecklistLabel
@@ -2098,6 +2100,11 @@ const App = (() => {
         </div>
 
         <div class="form-group">
+          <label class="form-label">庫存</label>
+          <input type="text" class="form-control" id="fldStock" placeholder="例如：3 組、備品 2 台" value="${escapeHtml(state.formData.stock)}" oninput="App.onFormFieldChange('stock', this.value)" />
+        </div>
+
+        <div class="form-group">
           <label class="form-label">巡檢備註</label>
           <textarea class="form-control" id="fldNote" placeholder="記錄異常狀況、震動異音或待修事項..." oninput="App.onFormFieldChange('note', this.value)">${escapeHtml(state.formData.note)}</textarea>
         </div>
@@ -2179,6 +2186,10 @@ const App = (() => {
           <div class="detail-row">
             <div class="detail-label">使用材料 / 規格</div>
             <div class="detail-value">${eq.materials ? escapeHtml(eq.materials) : '—'}</div>
+          </div>
+          <div class="detail-row">
+            <div class="detail-label">庫存</div>
+            <div class="detail-value">${eq.stock ? escapeHtml(eq.stock) : '—'}</div>
           </div>
           <div class="detail-row">
             <div class="detail-label">巡檢備註</div>
@@ -2521,6 +2532,7 @@ const App = (() => {
       name: draft.name || '',
       location: draft.location || '',
       materials: draft.materials || '',
+      stock: draft.stock || '',
       note: draft.note || ''
     };
     state.formDirty = true;
@@ -2642,6 +2654,7 @@ const App = (() => {
     const code = (state.formData.code || '').trim();
     const location = (state.formData.location || '').trim();
     const materials = (state.formData.materials || '').trim();
+    const stock = (state.formData.stock || '').trim();
     const note = (state.formData.note || '').trim();
 
     try {
@@ -2662,6 +2675,7 @@ const App = (() => {
           name,
           location,
           materials,
+          stock,
           note,
           imageId: finalImageIds[0] || null,
           imageIds: finalImageIds,
@@ -2682,6 +2696,7 @@ const App = (() => {
         eq.name = name;
         eq.location = location;
         eq.materials = materials;
+        eq.stock = stock;
         eq.note = note;
         const editedImageIds = Array.isArray(state.formData.imageIds) ? [...state.formData.imageIds] : [];
         eq.imageId = editedImageIds[0] || null;
@@ -2723,7 +2738,7 @@ const App = (() => {
     if (q) {
       const tokens = q.split(/\s+/).filter(Boolean);
       equipments = equipments.filter(e => {
-        const hay = `${e.name || ''} ${e.code || ''} ${e.location || ''} ${e.materials || ''}`.toLowerCase();
+        const hay = `${e.name || ''} ${e.code || ''} ${e.location || ''} ${e.materials || ''} ${e.stock || ''}`.toLowerCase();
         return tokens.every(t => hay.includes(t));
       });
     }
@@ -2812,6 +2827,7 @@ const App = (() => {
       name: eq.name,
       location: eq.location || '',
       materials: eq.materials || '',
+      stock: eq.stock || '',
       note: eq.note || ''
     };
     state.formDirty = false;
@@ -3012,6 +3028,7 @@ const App = (() => {
           name: eq.name,
           location: eq.location || '',
           materials: eq.materials || '',
+          stock: eq.stock || '',
           note: eq.note || '',
           photoFile: photoFiles[0] || null,
           thumbFile: thumbFiles[0] || null,
@@ -3106,6 +3123,7 @@ const App = (() => {
               <h3>${escapeHtml(eq.name)}</h3>
               <p><strong>地點：</strong>${escapeHtml(eq.location || '—')}</p>
               <p><strong>材料：</strong>${escapeHtml(eq.materials || '—')}</p>
+              <p><strong>庫存：</strong>${escapeHtml(eq.stock || '—')}</p>
               <p><strong>備註：</strong>${escapeHtml(eq.note || '—')}</p>
               <p class="time">建檔時間：${formatDate(eq.createdAt)}</p>
             </div>
@@ -3215,6 +3233,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
             name: eq.name,
             location: eq.location || '',
             materials: eq.materials || '',
+            stock: eq.stock || '',
             note: eq.note || '',
             photoFile,
             thumbFile,
@@ -3572,6 +3591,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
           name: item.name,
           location: item.location || '',
           materials: item.materials || '',
+          stock: item.stock || '',
           note: item.note || '',
           imageId: importedImageIds[0] || null,
           imageIds: importedImageIds,
@@ -3672,6 +3692,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
             name: item.name,
             location: item.location || '',
             materials: item.materials || '',
+            stock: item.stock || '',
             note: item.note || '',
             imageId: newImageId,
             createdAt: item.createdAt || Date.now(),
@@ -3804,7 +3825,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
 
       const tokens = hq.split(/\s+/).filter(Boolean);
       const matched = allEqs.filter(e => {
-        const haystack = `${e.name || ''} ${e.code || ''} ${e.location || ''} ${e.materials || ''}`.toLowerCase();
+        const haystack = `${e.name || ''} ${e.code || ''} ${e.location || ''} ${e.materials || ''} ${e.stock || ''}`.toLowerCase();
         return tokens.every(t => haystack.includes(t));
       }).sort((a, b) => b.createdAt - a.createdAt);
 
@@ -3966,7 +3987,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     const allEqs = await DB.getAll('equipments');
     const tokens = hq.split(/\s+/).filter(Boolean);
     const matched = allEqs.filter(e => {
-      const haystack = `${e.name || ''} ${e.code || ''} ${e.location || ''} ${e.materials || ''}`.toLowerCase();
+      const haystack = `${e.name || ''} ${e.code || ''} ${e.location || ''} ${e.materials || ''} ${e.stock || ''}`.toLowerCase();
       return tokens.every(t => haystack.includes(t));
     });
     const allSelected = matched.length > 0 && matched.every(e => state.selectedEqIds.has(e.id));
@@ -4036,7 +4057,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     if (hq) {
       const tokens = hq.split(/\s+/).filter(Boolean);
       pool = allEqs.filter(e => {
-        const hay = `${e.name || ''} ${e.code || ''} ${e.location || ''} ${e.materials || ''}`.toLowerCase();
+        const hay = `${e.name || ''} ${e.code || ''} ${e.location || ''} ${e.materials || ''} ${e.stock || ''}`.toLowerCase();
         return tokens.every(t => hay.includes(t));
       });
     } else {
@@ -4100,6 +4121,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
           <td>${thumbCell}</td>
           <td>${escapeHtml(eq.location || '—')}</td>
           <td>${escapeHtml(eq.materials || '—')}</td>
+          <td>${escapeHtml(eq.stock || '—')}</td>
           <td>${escapeHtml(eq.note || '—')}</td>
           <td>${formatDate(eq.createdAt)}</td>
           <td>${escapeHtml(fName)} / ${escapeHtml(cName)}</td>
@@ -4125,13 +4147,14 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
               <th>照片</th>
               <th>地點 / 位置</th>
               <th>使用材料 / 規格</th>
+              <th>庫存</th>
               <th>巡檢備註</th>
               <th>建檔時間</th>
               <th>所屬資料夾 / 清單</th>
             </tr>
           </thead>
           <tbody>
-            ${rowsHtml.length > 0 ? rowsHtml.join('') : '<tr><td colspan="11" style="text-align:center;padding:24px;color:#64748B;">目前沒有可選取的設備資料</td></tr>'}
+            ${rowsHtml.length > 0 ? rowsHtml.join('') : '<tr><td colspan="12" style="text-align:center;padding:24px;color:#64748B;">目前沒有可選取的設備資料</td></tr>'}
           </tbody>
         </table>
       </div>
@@ -4236,6 +4259,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
           name: eq.name,
           location: eq.location || '',
           materials: eq.materials || '',
+          stock: eq.stock || '',
           note: eq.note || '',
           photoFile,
           thumbFile,
@@ -4336,6 +4360,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
               <h3>${escapeHtml(eq.name)}</h3>
               <p><strong>地點：</strong>${escapeHtml(eq.location || '—')}</p>
               <p><strong>材料：</strong>${escapeHtml(eq.materials || '—')}</p>
+              <p><strong>庫存：</strong>${escapeHtml(eq.stock || '—')}</p>
               <p><strong>備註：</strong>${escapeHtml(eq.note || '—')}</p>
               <p class="time">建檔時間：${formatDate(eq.createdAt)}</p>
             </div>
