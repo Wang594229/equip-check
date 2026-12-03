@@ -1902,6 +1902,26 @@ const App = (() => {
     if (e.target.id === 'modalBackdrop') closeModal();
   }
 
+  const thumbUrlCache = new Map();
+
+  async function getCachedThumbUrl(imageId) {
+    if (!imageId) return '';
+    if (thumbUrlCache.has(imageId)) return thumbUrlCache.get(imageId);
+    const imgRec = await DB.getById('images', imageId);
+    const blob = imgRec && (imgRec.thumbBlob || imgRec.photoBlob);
+    if (!blob) return '';
+    const u = URL.createObjectURL(blob);
+    thumbUrlCache.set(imageId, u);
+    return u;
+  }
+
+  function evictCachedThumbUrl(imageId) {
+    if (thumbUrlCache.has(imageId)) {
+      URL.revokeObjectURL(thumbUrlCache.get(imageId));
+      thumbUrlCache.delete(imageId);
+    }
+  }
+
   function cleanupObjectUrls() {
     for (const u of state.activeObjectUrls) {
       URL.revokeObjectURL(u);
@@ -2829,10 +2849,9 @@ const App = (() => {
         let thumbHtml = `<div class="eq-thumb-placeholder">無照片</div>`;
         const eqIds = getEqImageIds(eq);
         if (eqIds.length > 0) {
-          const imgRec = await DB.getById('images', eqIds[0]);
+          const url = await getCachedThumbUrl(eqIds[0]);
           if (myToken !== eqRenderToken) return;
-          if (imgRec && imgRec.thumbBlob) {
-            const url = createTrackedUrl(imgRec.thumbBlob);
+          if (url) {
             const badgeHtml = eqIds.length > 1 ? `<span class="thumb-count-badge">📷 ${eqIds.length}</span>` : '';
             thumbHtml = `<div class="thumb-wrap"><img class="eq-thumb" src="${url}" alt="" />${badgeHtml}</div>`;
           }
@@ -4016,10 +4035,10 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
 
       resultsHtml += `
         <div class="search-toolbar">
-          <span>找到 <strong>${matched.length}</strong> 筆相似設備（已勾選 <strong>${state.selectedEqIds.size}</strong> 筆）</span>
+          <span>找到 <strong>${matched.length}</strong> 筆相似設備（已勾選 <strong id="homeSelectedCount">${state.selectedEqIds.size}</strong> 筆）</span>
           <div>
-            ${matched.length > 0 ? `<button type="button" class="text-link-btn" onclick="App.toggleSelectAllMatched()">${allSelected ? '取消全選' : '全選結果'}</button>` : ''}
-            ${state.selectedEqIds.size > 0 ? `<button type="button" class="text-link-btn" style="color:var(--danger);" onclick="App.clearSelectedEquipments()">清除勾選</button>` : ''}
+            ${matched.length > 0 ? `<button type="button" id="homeToggleAllBtn" class="text-link-btn" onclick="App.toggleSelectAllMatched()">${allSelected ? '取消全選' : '全選結果'}</button>` : ''}
+            <button type="button" id="homeClearSelBtn" class="text-link-btn" style="color:var(--danger);display:${state.selectedEqIds.size > 0 ? 'inline-block' : 'none'};" onclick="App.clearSelectedEquipments()">清除勾選</button>
           </div>
         </div>
       `;
@@ -4043,17 +4062,16 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
           let thumbHtml = `<div class="eq-thumb-placeholder">無照片</div>`;
           const eqIds = getEqImageIds(eq);
           if (eqIds.length > 0) {
-            const imgRec = await DB.getById('images', eqIds[0]);
+            const url = await getCachedThumbUrl(eqIds[0]);
             if (myToken !== homeRenderToken) return;
-            if (imgRec && imgRec.thumbBlob) {
-              const url = createTrackedUrl(imgRec.thumbBlob);
+            if (url) {
               const badgeHtml = eqIds.length > 1 ? `<span class="thumb-count-badge">📷 ${eqIds.length}</span>` : '';
               thumbHtml = `<div class="thumb-wrap"><img class="eq-thumb" src="${url}" alt="" />${badgeHtml}</div>`;
             }
           }
 
           resultsHtml += `
-            <div class="card ${isChecked ? 'selected' : ''}" onclick="App.toggleSelectEquipment('${eq.id}')">
+            <div class="card ${isChecked ? 'selected' : ''}" data-eq-id="${eq.id}" onclick="App.toggleSelectEquipment('${eq.id}')">
               <div class="eq-checkbox ${isChecked ? 'checked' : ''}">${isChecked ? '✓' : ''}</div>
               ${thumbHtml}
               <div class="card-body">
@@ -4152,6 +4170,44 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     renderHomeResults();
   }
 
+  function updateHomeSelectionUI() {
+    const count = state.selectedEqIds.size;
+    const countEl = document.getElementById('homeSelectedCount');
+    if (countEl) countEl.textContent = String(count);
+
+    const cards = document.querySelectorAll('#homeResultsContainer .card[data-eq-id]');
+    let allMatchedSelected = cards.length > 0;
+    cards.forEach(card => {
+      const id = card.getAttribute('data-eq-id');
+      const checked = state.selectedEqIds.has(id);
+      if (!checked) allMatchedSelected = false;
+      card.classList.toggle('selected', checked);
+      const cb = card.querySelector('.eq-checkbox');
+      if (cb) {
+        cb.classList.toggle('checked', checked);
+        cb.textContent = checked ? '✓' : '';
+      }
+    });
+
+    const toggleAllBtn = document.getElementById('homeToggleAllBtn');
+    if (toggleAllBtn) toggleAllBtn.textContent = allMatchedSelected ? '取消全選' : '全選結果';
+
+    const clearSelBtn = document.getElementById('homeClearSelBtn');
+    if (clearSelBtn) clearSelBtn.style.display = count > 0 ? 'inline-block' : 'none';
+
+    const bottomInner = document.getElementById('bottomBarInner');
+    if (bottomInner && state.homeSearchQuery.trim()) {
+      const nextMode = count > 0 ? 'sel_' + count : 'searching';
+      if (bottomInner.dataset.mode !== nextMode) {
+        bottomInner.dataset.mode = nextMode;
+        bottomInner.innerHTML = count > 0
+          ? `<button type="button" class="btn btn-outline" style="flex:0.45;" onclick="App.clearSelectedEquipments()">取消 (${count})</button>
+             <button type="button" class="btn btn-primary" onclick="App.openSelectedExportSheet()">📤 匯出勾選設備（${count} 筆）</button>`
+          : `<button type="button" class="btn btn-outline" onclick="App.clearHomeSearch()">✕ 結束搜尋返回資料夾</button>`;
+      }
+    }
+  }
+
   function toggleSelectEquipment(eqId) {
     if (state.selectedEqIds.has(eqId)) {
       state.selectedEqIds.delete(eqId);
@@ -4160,7 +4216,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       state.selectedEqIds.add(eqId);
       if (!state.selectedOrderIds.includes(eqId)) state.selectedOrderIds.push(eqId);
     }
-    renderHomeResults();
+    updateHomeSelectionUI();
   }
 
   async function toggleSelectAllMatched() {
@@ -4282,15 +4338,14 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
 
       let thumbCell = `<span style="color:#94A3B8;font-size:12px;">無照片</span>`;
       if (imgIds.length > 0) {
-        const imgRec = await DB.getById('images', imgIds[0]);
-        if (imgRec && imgRec.thumbBlob) {
-          const url = createTrackedUrl(imgRec.thumbBlob);
+        const url = await getCachedThumbUrl(imgIds[0]);
+        if (url) {
           thumbCell = `<img src="${url}" class="excel-mini-thumb" alt="" />${imgIds.length > 1 ? `<span style="font-size:11px;color:#1B365D;font-weight:700;margin-left:3px;">+${imgIds.length - 1}</span>` : ''}`;
         }
       }
 
       rowsHtml.push(`
-        <tr class="${isChecked ? 'row-checked' : ''}" onclick="App.togglePickerRow('${eq.id}')">
+        <tr class="${isChecked ? 'row-checked' : ''}" data-picker-id="${eq.id}" onclick="App.togglePickerRow('${eq.id}')">
           <td class="excel-row-num">${i + 1}</td>
           <td style="text-align:center;">
             <input type="checkbox" ${isChecked ? 'checked' : ''} style="width:18px;height:18px;accent-color:#1B365D;pointer-events:none;" />
@@ -4315,8 +4370,8 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     openModal(`
       <div class="sheet-title" style="margin-bottom:6px;">${escapeHtml(titleText)}</div>
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:13px;color:var(--text-sub);">
-        <span>已選取 <strong style="color:var(--primary);font-size:15px;">${checkedCount}</strong> / ${validPool.length} 筆（點 ↑↓ 可調整順序）</span>
-        <button type="button" class="text-link-btn" style="padding:4px 6px;" onclick="App.togglePickerSelectAll()">${allChecked ? '取消全選' : '全選全部'}</button>
+        <span>已選取 <strong id="pickerCheckedCount" style="color:var(--primary);font-size:15px;">${checkedCount}</strong> / ${validPool.length} 筆（點 ↑↓ 可調整順序）</span>
+        <button type="button" id="pickerToggleAllBtn" class="text-link-btn" style="padding:4px 6px;" onclick="App.togglePickerSelectAll()">${allChecked ? '取消全選' : '全選全部'}</button>
       </div>
       <div class="excel-picker-wrap">
         <table class="excel-picker-table">
@@ -4341,30 +4396,57 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
           </tbody>
         </table>
       </div>
-      <button type="button" class="btn btn-primary" style="width:100%;margin-bottom:8px;" onclick="App.exportSelectedExcel()">
+      <button type="button" id="pickerExportXlsxBtn" class="btn btn-primary" style="width:100%;margin-bottom:8px;" onclick="App.exportSelectedExcel()">
         📊 匯出已選取 Excel（${checkedCount} 筆）
       </button>
       <div style="display:flex;gap:8px;margin-bottom:8px;">
-        <button type="button" class="btn btn-outline" style="font-size:14px;padding:0 10px;" onclick="App.exportSelectedZip()">📦 匯出備份檔（${checkedCount} 筆）</button>
-        <button type="button" class="btn btn-outline" style="font-size:14px;padding:0 10px;" onclick="App.exportSelectedHtmlReport()">📄 網頁報告（${checkedCount} 筆）</button>
+        <button type="button" id="pickerExportZipBtn" class="btn btn-outline" style="font-size:14px;padding:0 10px;" onclick="App.exportSelectedZip()">📦 匯出備份檔（${checkedCount} 筆）</button>
+        <button type="button" id="pickerExportHtmlBtn" class="btn btn-outline" style="font-size:14px;padding:0 10px;" onclick="App.exportSelectedHtmlReport()">📄 網頁報告（${checkedCount} 筆）</button>
       </div>
       <button type="button" class="btn btn-outline" style="width:100%;min-height:44px;" onclick="App.closeModal()">完成 / 關閉</button>
     `);
   }
 
-  async function togglePickerRow(eqId) {
+  function updatePickerSelectionUI() {
+    const checkedCount = pickerPoolIds.filter(id => state.selectedEqIds.has(id)).length;
+    const allChecked = pickerPoolIds.length > 0 && checkedCount === pickerPoolIds.length;
+
+    const countEl = document.getElementById('pickerCheckedCount');
+    if (countEl) countEl.textContent = String(checkedCount);
+
+    const toggleAllBtn = document.getElementById('pickerToggleAllBtn');
+    if (toggleAllBtn) toggleAllBtn.textContent = allChecked ? '取消全選' : '全選全部';
+
+    const expXlsxBtn = document.getElementById('pickerExportXlsxBtn');
+    if (expXlsxBtn) expXlsxBtn.textContent = `📊 匯出已選取 Excel（${checkedCount} 筆）`;
+
+    const expZipBtn = document.getElementById('pickerExportZipBtn');
+    if (expZipBtn) expZipBtn.textContent = `📦 匯出備份檔（${checkedCount} 筆）`;
+
+    const expHtmlBtn = document.getElementById('pickerExportHtmlBtn');
+    if (expHtmlBtn) expHtmlBtn.textContent = `📄 網頁報告（${checkedCount} 筆）`;
+
+    document.querySelectorAll('.excel-picker-table tr[data-picker-id]').forEach(tr => {
+      const id = tr.getAttribute('data-picker-id');
+      const checked = state.selectedEqIds.has(id);
+      tr.classList.toggle('row-checked', checked);
+      const cb = tr.querySelector('input[type="checkbox"]');
+      if (cb) cb.checked = checked;
+    });
+  }
+
+  function togglePickerRow(eqId) {
     if (state.selectedEqIds.has(eqId)) {
       state.selectedEqIds.delete(eqId);
       state.selectedOrderIds = state.selectedOrderIds.filter(id => id !== eqId);
     } else {
       state.selectedEqIds.add(eqId);
-      // 依照目前表格的順序重建 selectedOrderIds
       state.selectedOrderIds = pickerPoolIds.filter(id => state.selectedEqIds.has(id));
     }
-    await renderExcelPickerModal('自選設備匯出');
+    updatePickerSelectionUI();
   }
 
-  async function togglePickerSelectAll() {
+  function togglePickerSelectAll() {
     const allChecked = pickerPoolIds.length > 0 && pickerPoolIds.every(id => state.selectedEqIds.has(id));
     if (allChecked) {
       pickerPoolIds.forEach(id => state.selectedEqIds.delete(id));
@@ -4373,7 +4455,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       pickerPoolIds.forEach(id => state.selectedEqIds.add(id));
       state.selectedOrderIds = pickerPoolIds.filter(id => state.selectedEqIds.has(id));
     }
-    await renderExcelPickerModal('自選設備匯出');
+    updatePickerSelectionUI();
   }
 
   async function movePickerRow(index, delta) {
