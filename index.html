@@ -2688,7 +2688,7 @@ const App = (() => {
         state.highlightEqId = newId;
         state.searchQuery = '';
         state.view = 'equipments';
-        showToast('設備已建檔並置頂');
+        showToast('設備已建檔並依編號排列');
         render();
       } else {
         const eq = await DB.getById('equipments', state.equipmentId);
@@ -2732,7 +2732,7 @@ const App = (() => {
 
     let equipments = await DB.getByIndex('equipments', 'checklistId', checklistId);
     if (myToken !== eqRenderToken) return;
-    equipments.sort((a, b) => b.createdAt - a.createdAt);
+    equipments.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }) || (a.createdAt - b.createdAt));
 
     const q = state.searchQuery.trim().toLowerCase();
     if (q) {
