@@ -2133,22 +2133,16 @@ const App = (() => {
       const checklists = sortChecklistsByPrefixAndName(rawChecklists);
       const allEqs = await DB.getAll('equipments');
 
-      const topAddBtnHtml = `
-        <div class="sticky-top-action">
-          <button type="button" class="btn btn-primary" style="width:100%;" onclick="App.openChecklistForm()">＋ 新增清單</button>
-        </div>
-      `;
-
       if (checklists.length === 0) {
-        mainEl.innerHTML = topAddBtnHtml + `
+        mainEl.innerHTML = `
           <div class="empty-state">
             <div class="empty-icon">📋</div>
             <div class="empty-title">此資料夾尚無清單</div>
-            <div>點擊上方「＋ 新增清單」建立產線或設備分類</div>
+            <div>點擊下方「＋ 新增清單」建立產線或設備分類</div>
           </div>
         `;
       } else {
-        mainEl.innerHTML = topAddBtnHtml + checklists.map(c => {
+        mainEl.innerHTML = checklists.map(c => {
           const eqCount = allEqs.filter(e => e.checklistId === c.id).length;
           return `
             <div class="card" onclick="App.openChecklist('${c.id}')">
@@ -2163,7 +2157,10 @@ const App = (() => {
         }).join('');
       }
 
-      bottomBar.style.display = 'none';
+      bottomBar.style.display = 'flex';
+      bottomInner.innerHTML = `
+        <button type="button" class="btn btn-primary" onclick="App.openChecklistForm()">＋ 新增清單</button>
+      `;
     }
 
     else if (state.view === 'equipments') {
@@ -2182,19 +2179,7 @@ const App = (() => {
         </button>
       `;
 
-      const draft = await DB.getById('drafts', checklist.id);
-      const camInp = document.getElementById('cameraInput');
-      if (camInp) camInp.value = '';
-      const addEqTopBtnHtml = draft
-        ? `<div class="sticky-top-action">
-             <button type="button" class="btn btn-primary" style="width:100%;" onclick="App.openDraftPrompt()">＋ 新增設備（繼續草稿）</button>
-           </div>`
-        : `<div class="sticky-top-action">
-             <label for="cameraInput" class="btn btn-primary" style="width:100%;" role="button" tabindex="0">＋ 新增設備（下一號：${escapeHtml(nextInfo.code)}）</label>
-           </div>`;
-
       mainEl.innerHTML = `
-        ${addEqTopBtnHtml}
         <div class="search-box">
           <span class="search-icon">🔍</span>
           <input type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
@@ -2219,7 +2204,19 @@ const App = (() => {
         }, 2500);
       }
 
-      bottomBar.style.display = 'none';
+      bottomBar.style.display = 'flex';
+      const draft = await DB.getById('drafts', checklist.id);
+      if (draft) {
+        bottomInner.innerHTML = `
+          <button type="button" class="btn btn-primary" onclick="App.openDraftPrompt()">＋ 新增設備（繼續草稿）</button>
+        `;
+      } else {
+        const camInp = document.getElementById('cameraInput');
+        if (camInp) camInp.value = '';
+        bottomInner.innerHTML = `
+          <label for="cameraInput" class="btn btn-primary" role="button" tabindex="0">＋ 新增設備（下一號：${escapeHtml(nextInfo.code)}）</label>
+        `;
+      }
     }
 
     else if (state.view === 'form') {
@@ -3046,7 +3043,7 @@ const App = (() => {
         <div class="empty-state">
           <div class="empty-icon">${q ? '🔎' : '📷'}</div>
           <div class="empty-title">${q ? '找不到符合條件的設備' : '尚無設備紀錄'}</div>
-          <div>${q ? '請嘗試其他關鍵字' : '點擊上方「＋ 新增設備」直接開啟相機拍照建檔'}</div>
+          <div>${q ? '請嘗試其他關鍵字' : '點擊下方「＋ 新增設備」直接開啟相機拍照建檔'}</div>
         </div>
       `;
     } else {
