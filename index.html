@@ -66,7 +66,7 @@
     }
 
     .header-title {
-      font-size: 18px;
+      font-size: 20px;
       font-weight: 700;
       color: var(--text-main);
       white-space: nowrap;
@@ -254,8 +254,19 @@
     }
 
     .search-box {
-      position: relative;
-      margin-bottom: 12px;
+      position: sticky;
+      top: 56px;
+      z-index: 50;
+      background: var(--bg);
+      padding: 6px 0 8px 0;
+      margin-bottom: 8px;
+    }
+    .sticky-top-action {
+      margin-bottom: 10px;
+    }
+    .stock-empty-alert {
+      color: var(--danger);
+      font-weight: 700;
     }
 
     .search-input {
@@ -1702,7 +1713,81 @@ const App = (() => {
     return [];
   }
 
-  // 依「所屬資料夾 -> 所屬清單 -> 設備編號」做預設排序
+  const FOLDER_ORDER = ['新廠一樓', '新廠三樓', '舊廠一樓', '舊廠三樓', '通用'];
+
+  function sortFoldersByFixedOrder(folders) {
+    return [...folders].sort((a, b) => {
+      const idxA = FOLDER_ORDER.indexOf((a.name || '').trim());
+      const idxB = FOLDER_ORDER.indexOf((b.name || '').trim());
+      const rankA = idxA === -1 ? 999 : idxA;
+      const rankB = idxB === -1 ? 999 : idxB;
+      if (rankA !== rankB) return rankA - rankB;
+      return (a.name || '').localeCompare(b.name || '', 'zh-Hant', { numeric: true });
+    });
+  }
+
+  function sortChecklistsByPrefixAndName(checklists) {
+    return [...checklists].sort((a, b) => {
+      const pCmp = (a.codePrefix || '').localeCompare(b.codePrefix || '', 'zh-Hant', { numeric: true });
+      if (pCmp !== 0) return pCmp;
+      return (a.name || '').localeCompare(b.name || '', 'zh-Hant', { numeric: true });
+    });
+  }
+
+  function sortEquipmentsByCode(equipments) {
+    return [...equipments].sort((a, b) => {
+      const cCmp = (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true });
+      if (cCmp !== 0) return cCmp;
+      return (a.createdAt || 0) - (b.createdAt || 0);
+    });
+  }
+
+  function suggestNextChecklistPrefix(folderName, existingChecklists) {
+    const fn = (folderName || '').trim();
+    if (fn === '通用') {
+      const used = new Set(existingChecklists.map(c => (c.codePrefix || '').trim().toUpperCase()));
+      for (let i = 0; i < 26; i++) {
+        const cand = `C${String.fromCharCode(65 + i)}0`;
+        if (!used.has(cand)) return cand;
+      }
+      return 'CA0';
+    }
+    const factoryChar = fn.includes('舊廠') ? 'B' : 'A';
+    let floorChar = '1';
+    if (fn.includes('三樓') || fn.includes('3樓') || fn.includes('3F')) floorChar = '3';
+    else if (fn.includes('二樓') || fn.includes('2樓') || fn.includes('2F')) floorChar = '2';
+    else if (fn.includes('四樓') || fn.includes('4樓') || fn.includes('4F')) floorChar = '4';
+    else if (fn.includes('一樓') || fn.includes('1樓') || fn.includes('1F')) floorChar = '1';
+
+    const usedSecondLetters = new Set();
+    existingChecklists.forEach(c => {
+      const p = (c.codePrefix || '').trim().toUpperCase();
+      if (p.length >= 2 && p[0] === factoryChar) {
+        usedSecondLetters.add(p[1]);
+      }
+    });
+    for (let i = 0; i < 26; i++) {
+      const second = String.fromCharCode(65 + i);
+      if (!usedSecondLetters.has(second)) {
+        return `${factoryChar}${second}${floorChar}`;
+      }
+    }
+    return `${factoryChar}A${floorChar}`;
+  }
+
+  function computeNextAvailableCode(checklist, sameChecklistEquipments) {
+    const prefix = (checklist.codePrefix || 'EQ').trim();
+    const usedCodes = new Set(sameChecklistEquipments.map(e => (e.code || '').trim().toUpperCase()));
+    let seq = Math.max(1, parseInt(checklist.nextSequence, 10) || 1);
+    let candidate = `${prefix}-${String(seq).padStart(3, '0')}`;
+    while (usedCodes.has(candidate.toUpperCase())) {
+      seq++;
+      candidate = `${prefix}-${String(seq).padStart(3, '0')}`;
+    }
+    return { code: candidate, sequence: seq };
+  }
+
+  // 依「所屬資料夾(固定順序) -> 所屬清單(前綴再名稱) -> 設備編號」做預設排序
   function sortEquipmentsByFolderAndChecklist(items, folders, checklists) {
     const folderMap = new Map(folders.map(f => [f.id, f]));
     const clMap = new Map(checklists.map(c => [c.id, c]));
@@ -1712,10 +1797,20 @@ const App = (() => {
       const fA = clA ? folderMap.get(clA.folderId) : null;
       const fB = clB ? folderMap.get(clB.folderId) : null;
 
-      const fNameA = fA ? (fA.name || '') : '未分類';
-      const fNameB = fB ? (fB.name || '') : '未分類';
+      const fNameA = fA ? (fA.name || '').trim() : '未分類';
+      const fNameB = fB ? (fB.name || '').trim() : '未分類';
+      const idxA = FOLDER_ORDER.indexOf(fNameA);
+      const idxB = FOLDER_ORDER.indexOf(fNameB);
+      const rankA = idxA === -1 ? 999 : idxA;
+      const rankB = idxB === -1 ? 999 : idxB;
+      if (rankA !== rankB) return rankA - rankB;
       const fCmp = fNameA.localeCompare(fNameB, 'zh-Hant', { numeric: true });
       if (fCmp !== 0) return fCmp;
+
+      const pA = clA ? (clA.codePrefix || '') : '';
+      const pB = clB ? (clB.codePrefix || '') : '';
+      const pCmp = pA.localeCompare(pB, 'zh-Hant', { numeric: true });
+      if (pCmp !== 0) return pCmp;
 
       const cNameA = clA ? (clA.name || '') : '未分類';
       const cNameB = clB ? (clB.name || '') : '未分類';
@@ -2034,20 +2129,26 @@ const App = (() => {
         </button>
       `;
 
-      const checklists = await DB.getByIndex('checklists', 'folderId', folder.id);
+      const rawChecklists = await DB.getByIndex('checklists', 'folderId', folder.id);
+      const checklists = sortChecklistsByPrefixAndName(rawChecklists);
       const allEqs = await DB.getAll('equipments');
-      checklists.sort((a, b) => b.updatedAt - a.updatedAt);
+
+      const topAddBtnHtml = `
+        <div class="sticky-top-action">
+          <button type="button" class="btn btn-primary" style="width:100%;" onclick="App.openChecklistForm()">＋ 新增清單</button>
+        </div>
+      `;
 
       if (checklists.length === 0) {
-        mainEl.innerHTML = `
+        mainEl.innerHTML = topAddBtnHtml + `
           <div class="empty-state">
             <div class="empty-icon">📋</div>
             <div class="empty-title">此資料夾尚無清單</div>
-            <div>建立清單並設定編號前綴（例如：A區）<br>新增設備時將自動帶入 A區-001</div>
+            <div>點擊上方「＋ 新增清單」建立產線或設備分類</div>
           </div>
         `;
       } else {
-        mainEl.innerHTML = checklists.map(c => {
+        mainEl.innerHTML = topAddBtnHtml + checklists.map(c => {
           const eqCount = allEqs.filter(e => e.checklistId === c.id).length;
           return `
             <div class="card" onclick="App.openChecklist('${c.id}')">
@@ -2062,19 +2163,18 @@ const App = (() => {
         }).join('');
       }
 
-      bottomInner.innerHTML = `
-        <button class="btn btn-primary" onclick="App.openChecklistForm()">＋ 新增清單</button>
-      `;
+      bottomBar.style.display = 'none';
     }
 
     else if (state.view === 'equipments') {
       const checklist = await DB.getById('checklists', state.checklistId);
       if (!checklist) { state.view = 'checklists'; return render(); }
+      const folder = await DB.getById('folders', checklist.folderId);
+      const rawSameEqs = await DB.getByIndex('equipments', 'checklistId', checklist.id);
+      const nextInfo = computeNextAvailableCode(checklist, rawSameEqs);
 
       btnBack.style.display = 'inline-flex';
-      titleEl.textContent = checklist.name;
-      subEl.style.display = 'block';
-      subEl.textContent = `編號前綴：${checklist.codePrefix}（下一號：${checklist.codePrefix}-${String(checklist.nextSequence).padStart(3, '0')}）`;
+      titleEl.textContent = folder ? `${folder.name} / ${checklist.name}` : checklist.name;
 
       actionsEl.innerHTML = `
         <button class="icon-btn" title="匯出此清單" onclick="App.openChecklistExportSheet('${checklist.id}')">
@@ -2082,16 +2182,27 @@ const App = (() => {
         </button>
       `;
 
+      const draft = await DB.getById('drafts', checklist.id);
+      const camInp = document.getElementById('cameraInput');
+      if (camInp) camInp.value = '';
+      const addEqTopBtnHtml = draft
+        ? `<div class="sticky-top-action">
+             <button type="button" class="btn btn-primary" style="width:100%;" onclick="App.openDraftPrompt()">＋ 新增設備（繼續草稿）</button>
+           </div>`
+        : `<div class="sticky-top-action">
+             <label for="cameraInput" class="btn btn-primary" style="width:100%;" role="button" tabindex="0">＋ 新增設備（下一號：${escapeHtml(nextInfo.code)}）</label>
+           </div>`;
+
       mainEl.innerHTML = `
+        ${addEqTopBtnHtml}
         <div class="search-box">
           <span class="search-icon">🔍</span>
           <input type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
             class="search-input" id="eqSearchInput"
-            placeholder="搜尋此清單設備..."
+            placeholder="搜尋設備名稱、編號、位置或庫存..."
             value="${escapeHtml(state.searchQuery)}"
             oninput="App.onSearchInput(event)"
-            oncompositionend="App.onSearchInput(event, true)"
-            onkeydown="if(event.key==='Enter'){this.blur();App.onSearchInput(event,true);}" />
+            oncompositionend="App.onSearchInput(event, true)" />
           <button type="button" class="search-clear" id="eqSearchClear" style="display:${state.searchQuery ? 'block' : 'none'};" onclick="App.clearEqSearch()">✕</button>
         </div>
         <div id="eqResultsContainer"></div>
@@ -2108,18 +2219,7 @@ const App = (() => {
         }, 2500);
       }
 
-      const draft = await DB.getById('drafts', checklist.id);
-      if (draft) {
-        bottomInner.innerHTML = `
-          <button type="button" class="btn btn-primary" onclick="App.openDraftPrompt()">📷 新增設備（有未完成草稿）</button>
-        `;
-      } else {
-        const camInp = document.getElementById('cameraInput');
-        if (camInp) camInp.value = '';
-        bottomInner.innerHTML = `
-          <label for="cameraInput" class="btn btn-primary" role="button" tabindex="0">📷 新增設備</label>
-        `;
-      }
+      bottomBar.style.display = 'none';
     }
 
     else if (state.view === 'form') {
@@ -2169,9 +2269,15 @@ const App = (() => {
           </div>
         </div>
 
-        <div class="form-group">
-          <label class="form-label">設備編號</label>
-          <input type="text" class="form-control" id="fldCode" value="${escapeHtml(state.formData.code)}" oninput="App.onFormFieldChange('code', this.value)" />
+        <div class="form-group" style="background:var(--primary-light);border:1px solid #CBD5E1;border-radius:var(--radius);padding:12px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+            <label class="form-label" style="margin-bottom:0;font-size:16px;font-weight:700;color:var(--primary);">設備編號</label>
+            <span id="formNextCodeHint" style="font-size:13px;font-weight:700;color:var(--primary);background:#FFFFFF;padding:3px 8px;border-radius:6px;border:1px solid #CBD5E1;">下一個編號：${escapeHtml(state.formData.autoCode || state.formData.code)}</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input type="text" class="form-control" id="fldCode" style="font-size:19px;font-weight:700;letter-spacing:0.5px;flex:1;" value="${escapeHtml(state.formData.code)}" oninput="App.onFormFieldChange('code', this.value)" />
+            <button type="button" class="btn btn-outline" style="flex:0 0 auto;min-height:48px;padding:0 14px;font-size:14px;" onclick="App.restoreAutoEquipmentCode()">自動編號</button>
+          </div>
         </div>
 
         <div class="form-group">
@@ -2202,8 +2308,8 @@ const App = (() => {
       `;
 
       bottomInner.innerHTML = `
-        <button type="button" class="btn btn-outline" style="flex:0.6;" onclick="App.goBack()">取消</button>
-        <button type="button" class="btn btn-primary" onclick="App.submitEquipmentForm()">✓ 儲存設備</button>
+        <button type="button" class="btn btn-outline" style="flex:0.45;min-height:56px;" onclick="App.goBack()">取消</button>
+        <button type="button" class="btn btn-primary" style="flex:1;min-height:56px;font-size:18px;font-weight:700;" onclick="App.submitEquipmentForm()">✓ 儲存設備</button>
       `;
     }
 
@@ -2509,23 +2615,61 @@ const App = (() => {
 
   async function openChecklistForm(editId = null) {
     const existing = editId ? await DB.getById('checklists', editId) : null;
+    const folder = await DB.getById('folders', existing ? existing.folderId : state.folderId);
+    const sameFolderChecklists = await DB.getByIndex('checklists', 'folderId', existing ? existing.folderId : state.folderId);
+    const otherChecklists = existing ? sameFolderChecklists.filter(c => c.id !== existing.id) : sameFolderChecklists;
+    const suggestedPrefix = suggestNextChecklistPrefix(folder ? folder.name : '', otherChecklists);
+    const initialPrefix = existing ? existing.codePrefix : suggestedPrefix;
+    const initialSeq = existing ? (parseInt(existing.nextSequence, 10) || 1) : 1;
+
+    window._autoSuggestedPrefix = suggestedPrefix;
+
     openModal(`
       <div class="sheet-title">${existing ? '編輯清單' : '新增清單'}</div>
       <div class="form-group">
         <label class="form-label">清單名稱<span class="req">*</span></label>
-        <input type="text" class="form-control" id="inpClName" placeholder="例如：豆漿殺菌線" value="${existing ? escapeHtml(existing.name) : ''}" />
+        <input type="text" class="form-control" id="inpClName" placeholder="例如：超嫩包裝機、黃金凝固桶" value="${existing ? escapeHtml(existing.name) : ''}" />
       </div>
       <div class="form-group">
-        <label class="form-label">設備編號前綴<span class="req">*</span></label>
-        <input type="text" class="form-control" id="inpClPrefix" placeholder="例如：A區" value="${existing ? escapeHtml(existing.codePrefix) : ''}" oninput="document.getElementById('prefixPreview').textContent = (this.value.trim() || 'A區') + '-${String(existing ? existing.nextSequence : 1).padStart(3, '0')}'" />
-        <div style="font-size:13px;color:var(--primary);margin-top:6px;">自動編號預覽：<strong id="prefixPreview">${existing ? escapeHtml(existing.codePrefix) : 'A區'}-${String(existing ? existing.nextSequence : 1).padStart(3, '0')}</strong></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+          <label class="form-label" style="margin-bottom:0;">設備編號前綴<span class="req">*</span></label>
+          <span style="font-size:13px;color:var(--primary);font-weight:600;">建議前綴：${escapeHtml(suggestedPrefix)}</span>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <input type="text" class="form-control" id="inpClPrefix" style="font-size:18px;font-weight:700;flex:1;" value="${escapeHtml(initialPrefix)}" oninput="App.updateChecklistPrefixPreview()" />
+          <button type="button" class="btn btn-outline" style="flex:0 0 auto;min-height:48px;padding:0 12px;font-size:14px;" onclick="App.restoreAutoChecklistPrefix()">自動編號</button>
+        </div>
+        <div style="font-size:13px;color:var(--primary);margin-top:6px;">下一個設備編號預覽：<strong id="prefixPreview">${escapeHtml(initialPrefix)}-${String(initialSeq).padStart(3, '0')}</strong></div>
       </div>
+      ${existing ? `
+      <div class="form-group">
+        <label class="form-label">下一個自動流水號（nextSequence）</label>
+        <input type="number" inputmode="numeric" min="1" step="1" class="form-control" id="inpClNextSeq" style="font-size:18px;font-weight:700;" value="${initialSeq}" oninput="App.updateChecklistPrefixPreview()" />
+        <div style="font-size:12px;color:var(--text-sub);margin-top:4px;">修改後按儲存立即生效，新增設備時會自動跳過已占用的號碼</div>
+      </div>
+      ` : ''}
       <div style="display:flex;gap:10px;">
         <button type="button" class="btn btn-outline" onclick="App.closeModal()">取消</button>
-        <button type="button" class="btn btn-primary" onclick="App.saveChecklist('${editId || ''}')">儲存</button>
+        <button type="button" class="btn btn-primary" style="font-size:17px;" onclick="App.saveChecklist('${editId || ''}')">儲存</button>
       </div>
     `);
     setTimeout(() => document.getElementById('inpClName')?.focus(), 100);
+  }
+
+  function updateChecklistPrefixPreview() {
+    const prefix = (document.getElementById('inpClPrefix')?.value || '').trim() || window._autoSuggestedPrefix || 'AA1';
+    const seqInp = document.getElementById('inpClNextSeq');
+    const seq = seqInp ? Math.max(1, parseInt(seqInp.value, 10) || 1) : 1;
+    const prevEl = document.getElementById('prefixPreview');
+    if (prevEl) prevEl.textContent = `${prefix}-${String(seq).padStart(3, '0')}`;
+  }
+
+  function restoreAutoChecklistPrefix() {
+    const inp = document.getElementById('inpClPrefix');
+    if (inp && window._autoSuggestedPrefix) {
+      inp.value = window._autoSuggestedPrefix;
+      updateChecklistPrefixPreview();
+    }
   }
 
   async function saveChecklist(editId) {
@@ -2539,9 +2683,17 @@ const App = (() => {
       if (cl) {
         cl.name = name;
         cl.codePrefix = prefix;
+        const seqInp = document.getElementById('inpClNextSeq');
+        if (seqInp) {
+          const parsedSeq = parseInt(seqInp.value, 10);
+          if (!Number.isNaN(parsedSeq) && parsedSeq >= 1) {
+            cl.nextSequence = parsedSeq;
+          }
+        }
         cl.updatedAt = Date.now();
         await DB.put('checklists', cl);
       }
+      showToast('已更新清單設定');
     } else {
       await DB.put('checklists', {
         id: uuid(),
@@ -2552,6 +2704,7 @@ const App = (() => {
         createdAt: Date.now(),
         updatedAt: Date.now()
       });
+      showToast('已新增清單');
     }
     closeModal();
     render();
@@ -2617,10 +2770,15 @@ const App = (() => {
     const draft = await DB.getById('drafts', state.checklistId);
     closeModal();
     if (!draft) return render();
+    const cl = await DB.getById('checklists', state.checklistId);
+    const sameEqs = cl ? await DB.getByIndex('equipments', 'checklistId', cl.id) : [];
+    const nextInfo = cl ? computeNextAvailableCode(cl, sameEqs) : { code: draft.code || '', sequence: 1 };
     state.formMode = 'create';
     state.formData = {
       imageIds: getEqImageIds(draft),
-      code: draft.code || '',
+      code: draft.code || nextInfo.code,
+      autoCode: nextInfo.code,
+      autoSeq: nextInfo.sequence,
       name: draft.name || '',
       location: draft.location || '',
       materials: draft.materials || '',
@@ -2669,14 +2827,18 @@ const App = (() => {
         showToast(`已新增 ${addedIds.length} 張照片（目前共 ${state.formData.imageIds.length} 張）`);
       } else {
         const cl = await DB.getById('checklists', state.checklistId);
-        const autoCode = `${cl.codePrefix}-${String(cl.nextSequence).padStart(3, '0')}`;
+        const sameEqs = await DB.getByIndex('equipments', 'checklistId', cl.id);
+        const nextInfo = computeNextAvailableCode(cl, sameEqs);
         state.formMode = 'create';
         state.formData = {
           imageIds: addedIds,
-          code: autoCode,
+          code: nextInfo.code,
+          autoCode: nextInfo.code,
+          autoSeq: nextInfo.sequence,
           name: '',
           location: '',
           materials: '',
+          stock: '',
           note: ''
         };
         state.formDirty = false;
@@ -2708,6 +2870,9 @@ const App = (() => {
     state.formDirty = true;
     if (field === 'name' && val.trim()) {
       document.getElementById('fldName')?.classList.remove('error');
+    }
+    if (field === 'code' && val.trim()) {
+      document.getElementById('fldCode')?.classList.remove('error');
     }
   }
 
@@ -2752,11 +2917,37 @@ const App = (() => {
     try {
       if (state.formMode === 'create') {
         const cl = await DB.getById('checklists', state.checklistId);
-        const finalCode = code || `${cl.codePrefix}-${String(cl.nextSequence).padStart(3, '0')}`;
+        const sameEqs = await DB.getByIndex('equipments', 'checklistId', cl.id);
+        const nextInfo = computeNextAvailableCode(cl, sameEqs);
+        const finalCode = code || nextInfo.code;
+
+        // 編號重複檢查：只檢查同一清單內
+        const isDupInChecklist = sameEqs.some(e => (e.code || '').trim().toUpperCase() === finalCode.toUpperCase());
+        if (isDupInChecklist) {
+          const codeInp = document.getElementById('fldCode');
+          if (codeInp) {
+            codeInp.classList.add('error');
+            codeInp.focus();
+          }
+          showToast(`此清單內已存在編號「${finalCode}」，請修改或點「自動編號」`, true);
+          return;
+        }
+
         const newId = uuid();
         const now = Date.now();
 
-        cl.nextSequence = (cl.nextSequence || 1) + 1;
+        // 只有使用自動編號新增時才推進 nextSequence，手動輸入自訂編號不推進
+        const usedAutoCode = finalCode.toUpperCase() === (state.formData.autoCode || nextInfo.code).toUpperCase();
+        if (usedAutoCode) {
+          const usedSet = new Set(sameEqs.map(e => (e.code || '').trim().toUpperCase()));
+          usedSet.add(finalCode.toUpperCase());
+          let nextSeq = (state.formData.autoSeq || nextInfo.sequence) + 1;
+          const prefix = (cl.codePrefix || 'EQ').trim();
+          while (usedSet.has(`${prefix}-${String(nextSeq).padStart(3, '0')}`.toUpperCase())) {
+            nextSeq++;
+          }
+          cl.nextSequence = nextSeq;
+        }
         cl.updatedAt = now;
 
         const finalImageIds = Array.isArray(state.formData.imageIds) ? [...state.formData.imageIds] : [];
@@ -2784,7 +2975,22 @@ const App = (() => {
         render();
       } else {
         const eq = await DB.getById('equipments', state.equipmentId);
-        eq.code = code || eq.code;
+        const finalCode = code || eq.code;
+        const sameEqs = await DB.getByIndex('equipments', 'checklistId', eq.checklistId);
+
+        // 編號重複檢查：只檢查同一清單內（排除自己）
+        const isDupInChecklist = sameEqs.some(e => e.id !== eq.id && (e.code || '').trim().toUpperCase() === finalCode.toUpperCase());
+        if (isDupInChecklist) {
+          const codeInp = document.getElementById('fldCode');
+          if (codeInp) {
+            codeInp.classList.add('error');
+            codeInp.focus();
+          }
+          showToast(`此清單內已存在編號「${finalCode}」，請修改或點「自動編號」`, true);
+          return;
+        }
+
+        eq.code = finalCode;
         eq.name = name;
         eq.location = location;
         eq.materials = materials;
@@ -2822,9 +3028,8 @@ const App = (() => {
     if (!container) return;
     const myToken = ++eqRenderToken;
 
-    let equipments = await DB.getByIndex('equipments', 'checklistId', checklistId);
+    let equipments = sortEquipmentsByCode(await DB.getByIndex('equipments', 'checklistId', checklistId));
     if (myToken !== eqRenderToken) return;
-    equipments.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'zh-Hant', { numeric: true }) || (a.createdAt - b.createdAt));
 
     const q = state.searchQuery.trim().toLowerCase();
     if (q) {
@@ -2841,7 +3046,7 @@ const App = (() => {
         <div class="empty-state">
           <div class="empty-icon">${q ? '🔎' : '📷'}</div>
           <div class="empty-title">${q ? '找不到符合條件的設備' : '尚無設備紀錄'}</div>
-          <div>${q ? '請嘗試其他關鍵字' : '點擊下方「新增設備」直接開啟相機拍照建檔'}</div>
+          <div>${q ? '請嘗試其他關鍵字' : '點擊上方「＋ 新增設備」直接開啟相機拍照建檔'}</div>
         </div>
       `;
     } else {
@@ -2857,13 +3062,17 @@ const App = (() => {
           }
         }
         const isHighlight = state.highlightEqId === eq.id;
+        const stockRaw = (eq.stock == null ? '' : String(eq.stock)).trim();
+        const isStockZeroOrEmpty = stockRaw === '' || stockRaw === '0' || /^0+(\.0+)?(\D*)$/.test(stockRaw);
+        const stockDisplay = stockRaw === '' ? '庫存：未填' : `庫存：${escapeHtml(stockRaw)}`;
+        const stockClass = isStockZeroOrEmpty ? 'stock-empty-alert' : '';
         html += `
           <div class="card ${isHighlight ? 'highlight' : ''}" id="eq-card-${eq.id}" onclick="App.openEquipmentDetail('${eq.id}')">
             ${thumbHtml}
             <div class="card-body">
               <span class="badge">${escapeHtml(eq.code)}</span>
               <div class="card-title">${escapeHtml(eq.name)}</div>
-              <div class="card-meta">${eq.location ? '📍 ' + escapeHtml(eq.location) : '未填寫地點'}</div>
+              <div class="card-meta">📍 ${eq.location ? escapeHtml(eq.location) : '未填寫'} ・ <span class="${stockClass}">${stockDisplay}</span></div>
             </div>
             <span style="color:#94A3B8;font-size:18px;">›</span>
           </div>
@@ -2910,11 +3119,16 @@ const App = (() => {
   async function startEditEquipment(eqId) {
     const eq = await DB.getById('equipments', eqId);
     if (!eq) return;
+    const cl = await DB.getById('checklists', eq.checklistId);
+    const sameEqs = cl ? await DB.getByIndex('equipments', 'checklistId', cl.id) : [];
+    const nextInfo = cl ? computeNextAvailableCode(cl, sameEqs) : { code: eq.code, sequence: 1 };
     state.equipmentId = eq.id;
     state.formMode = 'edit';
     state.formData = {
       imageIds: getEqImageIds(eq),
       code: eq.code,
+      autoCode: nextInfo.code,
+      autoSeq: nextInfo.sequence,
       name: eq.name,
       location: eq.location || '',
       materials: eq.materials || '',
@@ -2924,6 +3138,20 @@ const App = (() => {
     state.formDirty = false;
     state.view = 'form';
     render();
+  }
+
+  async function restoreAutoEquipmentCode() {
+    const cl = await DB.getById('checklists', state.checklistId);
+    if (!cl) return;
+    const sameEqs = await DB.getByIndex('equipments', 'checklistId', cl.id);
+    const nextInfo = computeNextAvailableCode(cl, sameEqs);
+    state.formData.code = nextInfo.code;
+    state.formData.autoCode = nextInfo.code;
+    state.formData.autoSeq = nextInfo.sequence;
+    const inp = document.getElementById('fldCode');
+    if (inp) inp.value = nextInfo.code;
+    const hint = document.getElementById('formNextCodeHint');
+    if (hint) hint.textContent = `下一個編號：${nextInfo.code}`;
   }
 
   async function confirmDeleteEquipment(eqId) {
@@ -4030,10 +4258,10 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
       const clMap = new Map(checklists.map(c => [c.id, c]));
 
       const tokens = hq.split(/\s+/).filter(Boolean);
-      const matched = allEqs.filter(e => {
+      const matched = sortEquipmentsByCode(allEqs.filter(e => {
         const haystack = `${e.name || ''} ${e.code || ''} ${e.location || ''} ${e.materials || ''} ${e.stock || ''}`.toLowerCase();
         return tokens.every(t => haystack.includes(t));
-      }).sort((a, b) => b.createdAt - a.createdAt);
+      }));
 
       const selectedInViewCount = matched.filter(e => state.selectedEqIds.has(e.id)).length;
       const allSelected = matched.length > 0 && selectedInViewCount === matched.length;
@@ -4085,7 +4313,7 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
                   ${pathTag ? `<span class="sub-badge">${escapeHtml(pathTag)}</span>` : ''}
                 </div>
                 <div class="card-title">${escapeHtml(eq.name)}</div>
-                <div class="card-meta">${eq.location ? '📍 ' + escapeHtml(eq.location) : (eq.materials ? '🔧 ' + escapeHtml(eq.materials) : '點擊勾選此設備')}</div>
+                <div class="card-meta">📍 ${eq.location ? escapeHtml(eq.location) : '未填寫'} ・ <span class="${(!eq.stock || String(eq.stock).trim() === '' || /^0+(\.0+)?(\D*)$/.test(String(eq.stock).trim())) ? 'stock-empty-alert' : ''}">庫存：${eq.stock && String(eq.stock).trim() !== '' ? escapeHtml(String(eq.stock).trim()) : '未填'}</span></div>
               </div>
               <button class="icon-btn" title="檢視詳情" onclick="event.stopPropagation(); App.openEquipmentFromSearch('${eq.id}')">›</button>
             </div>
@@ -4107,7 +4335,9 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
         }
       }
     } else {
-      folders.sort((a, b) => (a.order || 0) - (b.order || 0) || b.createdAt - a.createdAt);
+      const sortedFolders = sortFoldersByFixedOrder(folders);
+      folders.length = 0;
+      folders.push(...sortedFolders);
 
       if (folders.length === 0) {
         resultsHtml += `
@@ -4695,6 +4925,9 @@ p{margin:4px 0;font-size:14px;color:#334155;word-break:break-word;}
     openChecklist,
     openChecklistForm,
     saveChecklist,
+    updateChecklistPrefixPreview,
+    restoreAutoChecklistPrefix,
+    restoreAutoEquipmentCode,
     openChecklistOptions,
     confirmDeleteChecklist,
     deleteChecklist,
